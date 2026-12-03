@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://goreleaser.com/static/schema-pro.json
 #
 # Builds and GPG-signs the provider artifacts for the OpenTofu / Terraform
-# registry. Invoked by .github/workflows/release-please.yml when release-please
+# registry. Invoked by .github/workflows/release.yml when release-please
 # cuts a release; this run appends the signed binaries, checksums and manifest to
 # the release release-please created (see `release.mode` below). The registry
 # needs, per tag:
