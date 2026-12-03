@@ -3,7 +3,7 @@
 # The Terraform Registry reads this repo's tags, and GoReleaser uploads the
 # signed artifacts onto the release release-please cuts.
 
-name: Release Please
+name: Release
 
 on:
   push:

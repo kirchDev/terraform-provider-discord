@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+
+# Refuses pull requests into `dev` that edit what release-please writes on
+# `main` — the version, the manifest, the changelog. The file list comes from
+# this repo's own release-please config; nothing is listed here.
+name: Release-owned files
+
+on:
+  pull_request:
+    # `main` as well, though the body checks only pull requests into `dev`:
+    # there the check skips and `Gate` still reports, so a ruleset requiring it
+    # on either branch never waits for a check that cannot arrive.
+    branches:
+      - main
+      - dev
+    # `labeled` and `unlabeled`: the override label is read off the event, so
+    # adding or removing it has to start a fresh run.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  release-owned-files:
+    name: Release-owned files
+    uses: kirchDev/workflows/.github/workflows/_release-owned-files.yml@170af7af4df6fc753582b4911ce03539e0b62dc1 # v0.20.0
