@@ -1,5 +1,11 @@
 # Changelog
 
+# 0.11.1 (2026-12-22)
+
+## Bug Fixes
+
+- **deps:** update the go modules within their minor (#93, [2a570e7](https://github.com/kirchdev/terraform-provider-discord/commit/2a570e7712aaec27bbf397ac93c54282130f1b84))
+
 ## [0.11.0](https://github.com/kirchDev/terraform-provider-discord/compare/v0.10.3...v0.11.0) (2026-11-02)
 
 
