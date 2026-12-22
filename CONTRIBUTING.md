@@ -75,7 +75,7 @@ For Go, run `make fmt && make vet` before pushing — CI gofmt-checks, vets, bui
 
 ## Releases
 
-release-please cuts versions, the changelog and tags on `main`; a push to `dev` opens the promotion PR into `main`. Only `feat` and `fix` commits produce a release.
+bumpthis cuts versions, the changelog and tags on `main`; a push to `dev` opens the promotion PR into `main`. Only `feat` and `fix` commits produce a release.
 
 ## License
 

@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
 
 # The Terraform Registry reads this repo's tags, and GoReleaser uploads the
-# signed artifacts onto the release release-please cuts.
+# signed artifacts onto the release bumpthis cuts.
 
 name: Release
 
@@ -11,23 +11,33 @@ on:
       - main
 
 jobs:
-  release-please:
-    name: Release Please
+  # Prepares the release PR, or publishes the one merged at this push. The
+  # Release App key comes from the `release` environment, which admits only main.
+  # A called workflow sees an environment secret only if the caller names it.
+  release:
+    name: Prepare or publish release
     permissions:
-      contents: write
-      pull-requests: write
-    uses: kirchDev/workflows/.github/workflows/_release-please.yml@1d7a1746b99aa4e6c717d044f37ea98d3a8f6bfc # v0.18.0
+      contents: read
+      pull-requests: read
+    uses: kirchDev/bumpthis/.github/workflows/reusable-release.yml@3b1af2c628e6a3e866888f04c92463b825495399 # bumpthis-v0.10.0
+    with:
+      cli-tag: bumpthis-v0.10.0
+      environment: release
     secrets:
-      BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
   goreleaser:
     name: GoReleaser
-    needs: release-please
-    if: needs.release-please.outputs.release-created == 'true'
+    needs: release
+    if: needs.release.outputs.release-created == 'true'
     permissions:
       contents: write
-    uses: kirchDev/workflows/.github/workflows/_publish-goreleaser.yml@1d7a1746b99aa4e6c717d044f37ea98d3a8f6bfc # v0.18.0
+    uses: kirchDev/workflows/.github/workflows/_publish-goreleaser.yml@794ad086b9cf6f31d468d3c8db3439153a351bda # v0.27.0
     with:
-      tag-name: ${{ needs.release-please.outputs.tag-name }}
+      environment: release
+      tag-name: ${{ needs.release.outputs.tag-name }}
+    # The same key as before: the Terraform Registry checks every version against
+    # the public key it knows.
     secrets:
-      BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+      GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+      GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
