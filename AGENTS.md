@@ -13,7 +13,7 @@ An OpenTofu / Terraform provider for Discord guild infrastructure (`kirchdev/dis
 
 ## Never
 
-- **Never hand-edit `docs/`** — edit the schema descriptions in `internal/provider/` or the files in `examples/`, then run `make docs`. **Never hand-edit `CHANGELOG.md`** — release-please owns it.
+- **Never hand-edit `docs/`** — edit the schema descriptions in `internal/provider/` or the files in `examples/`, then run `make docs`. **Never hand-edit `CHANGELOG.md`** — bumpthis owns it.
 - **Never use `terraform-plugin-sdk/v2`** — it is only an indirect dependency; resources use `terraform-plugin-framework`.
 - **Never `--no-verify`** — commitlint (Conventional Commits) and lint-staged run on every commit.
 
@@ -27,7 +27,7 @@ An OpenTofu / Terraform provider for Discord guild infrastructure (`kirchdev/dis
 - **Deeply nested config and images are write-only** — nested config goes through a raw `*_json` attribute, images through `*_data_uri` (build them with `discord_local_image`); Discord returns only hashes, so neither is refreshed.
 - **Raise `toolchain` in `go.mod` when a Go patch fixes the standard library** — CI and the release build with that line; keep it at or above the version the local `golangci-lint` was built with and one the CI `golangci-lint` (the `_ci-go.yml` default in `kirchDev/workflows`) supports.
 - **README and meta files keep the kirchDev house style** — centered hero block, the section emojis `README.md` already uses, GitHub callouts, the MIT license footer; lint-staged skips `README.md` so oxfmt does not reflow it.
-- **Only `feat` and `fix` reach a release** — release-please on `main` cuts the version, CHANGELOG and tag; goreleaser appends the signed archives.
+- **Only `feat` and `fix` reach a release** — bumpthis on `main` cuts the version, CHANGELOG and tag; goreleaser appends the signed archives.
 
 ## Where it is decided
 
