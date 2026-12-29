@@ -3,12 +3,12 @@
 page_title: "discord_emoji Data Source - discord"
 subcategory: ""
 description: |-
-  Fetches a single custom emoji from a Discord guild by id.
+  Fetches one custom guild emoji https://docs.discord.com/developers/resources/emoji#get-guild-emoji.
 ---
 
 # discord_emoji (Data Source)
 
-Fetches a single custom emoji from a Discord guild by id.
+Fetches one [custom guild emoji](https://docs.discord.com/developers/resources/emoji#get-guild-emoji).
 
 ## Example Usage
 
@@ -29,12 +29,15 @@ output "party_emoji_name" {
 ### Required
 
 - `emoji_id` (String) Snowflake ID of the emoji.
-- `server_id` (String) Snowflake ID of the guild the emoji belongs to.
+- `server_id` (String) Snowflake ID of the guild.
 
 ### Read-Only
 
 - `animated` (Boolean) Whether the emoji is animated.
-- `available` (Boolean) Whether the emoji is available for use.
-- `managed` (Boolean) Whether the emoji is managed by an integration.
+- `available` (Boolean) Whether this emoji can currently be used.
+- `creator_id` (String) Uploader ID when visible to the bot.
+- `id` (String) Custom emoji ID.
+- `managed` (Boolean) Whether an integration manages the emoji.
 - `name` (String) Emoji name.
-- `roles` (Set of String) Snowflake IDs of the roles allowed to use the emoji.
+- `require_colons` (Boolean) Whether the emoji requires colons.
+- `roles` (Set of String) Roles allowed to use the emoji. An empty set means unrestricted.

@@ -16,6 +16,7 @@ Manages a voice channel in a Discord guild.
 resource "discord_voice_channel" "lounge" {
   server_id  = "123456789012345678"
   name       = "Lounge"
+  status     = "Open for questions"
   category   = "234567890123456789"
   bitrate    = 64000
   user_limit = 10
@@ -32,18 +33,22 @@ resource "discord_voice_channel" "lounge" {
 
 ### Optional
 
-- `bitrate` (Number) Bitrate (in bits) of the voice channel.
+- `bitrate` (Number) Bitrate in bits per second (8000–384000). The guild boost level can impose a lower maximum.
 - `category` (String) Snowflake ID of the parent category channel.
+- `is_spoiler_channel` (Boolean) Require users to opt in to view the channel (`IS_SPOILER_CHANNEL`). Conflicts with `nsfw = true`. Omit to leave the flag unmanaged.
 - `nsfw` (Boolean) Whether the channel is age-restricted.
-- `permissions` (Attributes) The channel's permission overwrites, exhaustively: when set, any live overwrite not declared here is removed on apply and reported as drift on plan. Omit to leave overwrites unmanaged. Neutral overwrites (no allow or deny) can't be declared, so any that exist live are removed on apply. Don't combine with `discord_channel_permission` on the same channel. Unlike `discord_channel_permission`, `allow`/`deny` here are sets of permission keys; use `allow_bits`/`deny_bits` for decimal strings. (see [below for nested schema](#nestedatt--permissions))
+- `permissions` (Attributes) Omit `permissions` to leave overwrites unmanaged. Setting it takes over the entire list, including on an imported channel. The first plan does not show the existing overwrites it will remove, and changes since planning are only detected on later updates. Inspect the channel first, for example with the `discord_channel` data source, and declare every overwrite you want to keep. A planned replacement removes every undeclared overwrite, including neutral entries (no allow or deny), which cannot be declared. Set `permissions = {}` to clear all overwrites. Unrelated edits omit the list. If managed overwrites change after planning, review a fresh plan before applying. Do not combine with `discord_channel_permission` on the same channel. Use `allow` and `deny` for sets of permission keys or `allow_bits` and `deny_bits` for decimal strings. (see [below for nested schema](#nestedatt--permissions))
 - `position` (Number) Sorting position of the channel.
-- `rtc_region` (String) Voice region id for the channel; null sets it to automatic.
-- `sync_perms_with_category` (Boolean) When true, the channel's permission overwrites are synced to its parent category on create/update. Conflicts with explicit `discord_channel_permission` overwrites on the same channel.
-- `user_limit` (Number) Maximum number of users allowed in the voice channel.
+- `rate_limit_per_user` (Number) Seconds between messages or new posts by the same user (0–21600). Set to 0 to disable slowmode.
+- `rtc_region` (String) Voice region ID. Remove the setting or set it to an empty string to return to automatic selection.
+- `status` (String) [Voice channel status](https://docs.discord.com/developers/resources/channel#set-voice-channel-status), up to 500 characters. Requires SET_VOICE_CHANNEL_STATUS and MANAGE_CHANNELS when disconnected. Discord does not return the status in REST reads. Changes are sent on create or when the value changes. An empty string clears the status. Omit to stop managing it.
+- `sync_perms_with_category` (Boolean) On create or update, `true` replaces all channel permission overwrites with the current parent category's list, even when empty. Conflicts with `permissions` and separate `discord_channel_permission` overwrites. Later permission drift does not trigger a copy. A failed or skipped copy records `false` in state. Verify the channel, category and permissions, then review a fresh plan with refresh enabled. Never apply a replacement plan to resume syncing. Run `untaint` after verifying the channel ID. Do not add this attribute to `ignore_changes`, which hides the pending copy. Keep `true` to plan the copy or set `false` to skip it. For older failures still recorded as `true`, apply `false` and then `true` in separate reviewed steps only if the copy is still needed.
+- `user_limit` (Number) Maximum number of users (0–99). Use 0 for no limit.
 - `video_quality_mode` (Number) Camera video quality mode (`1` auto, `2` full 720p).
 
 ### Read-Only
 
+- `flags` (Number) Raw [channel flags](https://docs.discord.com/developers/resources/channel#channel-object-channel-flags). Only explicitly configured flags are changed.
 - `id` (String) Snowflake ID of the channel.
 
 <a id="nestedatt--permissions"></a>

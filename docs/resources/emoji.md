@@ -3,12 +3,12 @@
 page_title: "discord_emoji Resource - discord"
 subcategory: ""
 description: |-
-  Manages a custom emoji within a Discord guild.
+  Manages a guild emoji https://docs.discord.com/developers/resources/emoji#create-guild-emoji. Import with server_id/emoji_id.
 ---
 
 # discord_emoji (Resource)
 
-Manages a custom emoji within a Discord guild.
+Manages a [guild emoji](https://docs.discord.com/developers/resources/emoji#create-guild-emoji). Import with `server_id/emoji_id`.
 
 ## Example Usage
 
@@ -35,11 +35,14 @@ resource "discord_emoji" "logo" {
 
 ### Optional
 
-- `image_data_uri` (String) Base64 image data URI for the emoji. Write-only: applied at creation and not refreshed from the API.
-- `roles` (Set of String) Snowflake IDs of the roles allowed to use this emoji.
+- `image_data_uri` (String) 128×128 JPEG, PNG, GIF, WebP or AVIF image data URI up to 256 KiB. Required when creating or replacing. Discord does not return the data. Omit after import to keep the emoji. Changing the image bytes replaces the emoji. A corrected media type alone updates state in place.
+- `roles` (Set of String) Role IDs allowed to use this emoji. An empty set removes restrictions. Omit to retain the current roles.
 
 ### Read-Only
 
 - `animated` (Boolean) Whether the emoji is animated.
 - `available` (Boolean) Whether the emoji is available for use (may be false if the guild lost boosts).
+- `creator_id` (String) Uploader ID, when visible to the bot.
 - `id` (String) Snowflake ID of the emoji.
+- `managed` (Boolean) Whether an integration manages the emoji.
+- `require_colons` (Boolean) Whether the emoji requires colons.

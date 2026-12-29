@@ -65,12 +65,18 @@ func (p *DiscordProvider) Schema(_ context.Context, _ provider.SchemaRequest, re
 			},
 			"audit_log_reason": schema.StringAttribute{
 				MarkdownDescription: "Reason recorded in the guild audit log (`X-Audit-Log-Reason`) for every change this " +
-					"provider makes. Defaults to `" + defaultAuditLogReason + "`. Set to an empty string to disable. " +
+					"provider makes. Supply plain text up to 512 characters. The provider URL-encodes the UTF-8 header. Defaults to `" + defaultAuditLogReason + "`. Set to an empty string to disable. " +
 					"May also be set via `DISCORD_AUDIT_LOG_REASON`.",
 				Optional: true,
 			},
 		},
 	}
+}
+
+func (p *DiscordProvider) ValidateConfig(ctx context.Context, req provider.ValidateConfigRequest, resp *provider.ValidateConfigResponse) {
+	var reason types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("audit_log_reason"), &reason)...)
+	checkStringLength(&resp.Diagnostics, path.Root("audit_log_reason"), reason, 0, 512)
 }
 
 func (p *DiscordProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
@@ -87,6 +93,16 @@ func (p *DiscordProvider) Configure(ctx context.Context, req provider.ConfigureR
 			"The provider cannot create the Discord API client because the token is unknown. "+
 				"Set the value statically in the configuration or via the DISCORD_TOKEN environment variable.",
 		)
+		return
+	}
+
+	if config.Endpoint.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(path.Root("endpoint"), "Unknown Discord endpoint", "Set a known API endpoint before configuring the client.")
+	}
+	if config.AuditLogReason.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(path.Root("audit_log_reason"), "Unknown Discord audit log reason", "Set a known audit log reason before configuring the client.")
+	}
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
@@ -120,6 +136,10 @@ func (p *DiscordProvider) Configure(ctx context.Context, req provider.ConfigureR
 		reason = config.AuditLogReason.ValueString()
 	}
 
+	checkStringLength(&resp.Diagnostics, path.Root("audit_log_reason"), types.StringValue(reason), 0, 512)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	c := client.New(endpoint, token, reason)
 	resp.DataSourceData = c
 	resp.ResourceData = c
@@ -127,64 +147,195 @@ func (p *DiscordProvider) Configure(ctx context.Context, req provider.ConfigureR
 
 func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
+		// Guilds
 		NewManagedServerResource,
+		NewGuildTemplateResource,
+		NewGuildWidgetResource,
+		NewWelcomeScreenResource,
+		NewServerOnboardingResource,
+		NewMemberVerificationResource,
+
+		// Roles and permissions
 		NewRoleResource,
 		NewRoleEveryoneResource,
 		NewRoleOrderResource,
+		NewChannelPermissionResource,
+
+		// Channels
 		NewCategoryChannelResource,
 		NewTextChannelResource,
 		NewVoiceChannelResource,
 		NewNewsChannelResource,
 		NewStageChannelResource,
 		NewForumChannelResource,
-		NewForumPostResource,
-		NewMessageResource,
 		NewMediaChannelResource,
-		NewChannelPermissionResource,
 		NewChannelOrderResource,
-		NewMemberRolesResource,
-		NewMemberRoleResource,
-		NewMemberNicknameResource,
-		NewInviteResource,
-		NewWebhookResource,
-		NewStageInstanceResource,
-		NewGuildTemplateResource,
+		NewChannelFollowResource,
+
+		// Threads and posts
 		NewThreadResource,
+		NewThreadMemberResource,
+		NewForumPostResource,
+
+		// Members and moderation
+		NewGuildBotProfileResource,
+		NewMemberNicknameResource,
+		NewMemberRoleResource,
+		NewMemberRolesResource,
+		NewMemberFlagsResource,
+		NewMemberTimeoutResource,
+		NewGuildBanResource,
+		NewGuildIncidentActionsResource,
+		NewAutoModerationRuleResource,
+
+		// Messages
+		NewMessageResource,
+		NewMessagePinResource,
+		NewMessageReactionResource,
+
+		// Invites and webhooks
+		NewInviteResource,
+		NewInviteTargetUserResource,
+		NewWebhookResource,
+
+		// Events and stages
+		NewScheduledEventResource,
+		NewScheduledEventExceptionResource,
+		NewStageInstanceResource,
+
+		// Guild assets
 		NewEmojiResource,
-		NewApplicationEmojiResource,
 		NewStickerResource,
 		NewSoundboardSoundResource,
-		NewScheduledEventResource,
-		NewAutoModerationRuleResource,
-		NewGuildBanResource,
-		NewWelcomeScreenResource,
-		NewServerOnboardingResource,
-		NewMemberVerificationResource,
-		NewGuildWidgetResource,
+
+		// Applications
+		NewApplicationResource,
+		NewApplicationBotResource,
 		NewApplicationCommandResource,
+		NewApplicationEmojiResource,
+		NewApplicationRoleConnectionMetadataResource,
+
+		// Subscriptions
+		NewTestEntitlementResource,
+
+		// Server-side lobbies
+		NewLobbyResource,
+		NewLobbyMemberResource,
 	}
 }
 
 func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
-		NewPermissionDataSource,
-		NewColorDataSource,
-		NewApplicationDataSource,
-		NewWebhookDataSource,
-		NewEmojiDataSource,
-		NewApplicationCommandDataSource,
-		NewRolesDataSource,
-		NewChannelsDataSource,
-		NewEmojisDataSource,
-		NewBansDataSource,
-		NewMembersDataSource,
+		// Guilds
 		NewServerDataSource,
+		NewServersDataSource,
+		NewGuildPreviewDataSource,
+		NewGuildTemplateDataSource,
+		NewGuildTemplatesDataSource,
+		NewGuildWidgetDataSource,
+		NewGuildVanityURLDataSource,
+		NewWelcomeScreenDataSource,
+		NewServerOnboardingDataSource,
+		NewGuildHomeSettingsDataSource,
+		NewGuildIntegrationsDataSource,
+		NewGuildJoinRequestsDataSource,
+		NewGuildPruneCountDataSource,
+		NewGuildAuditLogDataSource,
+
+		// Roles and permissions
 		NewRoleDataSource,
-		NewMemberDataSource,
-		NewUserDataSource,
+		NewRolesDataSource,
+		NewRoleMemberCountsDataSource,
+		NewPermissionDataSource,
+		NewGuildMemberPermissionsDataSource,
+		NewGuildRolePermissionsDataSource,
+		NewChannelMemberPermissionsDataSource,
+		NewChannelRolePermissionsDataSource,
+
+		// Channels
 		NewChannelDataSource,
+		NewChannelsDataSource,
+		NewVoiceRegionsDataSource,
+		NewVoiceStateDataSource,
+
+		// Threads and posts
+		NewActiveThreadsDataSource,
+		NewArchivedThreadsDataSource,
+		NewThreadSearchDataSource,
+		NewThreadMemberDataSource,
+		NewThreadMembersDataSource,
+
+		// Members and moderation
+		NewUserDataSource,
+		NewMemberDataSource,
+		NewMembersDataSource,
+		NewGuildBanDataSource,
+		NewBansDataSource,
+		NewAutoModerationRuleDataSource,
+		NewAutoModerationRulesDataSource,
+
+		// Messages
+		NewMessageDataSource,
+		NewMessagesDataSource,
+		NewChannelPinsDataSource,
+		NewGuildMessageSearchDataSource,
+		NewMessageReactionUsersDataSource,
+		NewPollAnswerVotersDataSource,
+
+		// Invites and webhooks
+		NewInviteDataSource,
+		NewChannelInvitesDataSource,
+		NewGuildInvitesDataSource,
+		NewInviteTargetUsersDataSource,
+		NewWebhookDataSource,
+		NewChannelWebhooksDataSource,
+		NewGuildWebhooksDataSource,
+
+		// Events and stages
+		NewScheduledEventDataSource,
+		NewScheduledEventsDataSource,
+		NewScheduledEventUsersDataSource,
+		NewScheduledEventUserCountsDataSource,
+		NewStageInstanceDataSource,
+
+		// Guild assets
+		NewEmojiDataSource,
+		NewEmojisDataSource,
+		NewStickerDataSource,
+		NewStickersDataSource,
+		NewStickerPackDataSource,
+		NewStickerPacksDataSource,
+		NewSoundboardSoundDataSource,
+		NewSoundboardSoundsDataSource,
+
+		// Applications
+		NewApplicationDataSource,
+		NewApplicationBotDataSource,
+		NewApplicationCommandDataSource,
+		NewApplicationCommandsDataSource,
+		NewApplicationCommandPermissionsDataSource,
+		NewApplicationEmojiDataSource,
+		NewApplicationEmojisDataSource,
+		NewApplicationRoleConnectionMetadataDataSource,
+		NewApplicationActivityInstanceDataSource,
+		NewApplicationIdentitiesDataSource,
+		NewApplicationIdentitiesByExternalIDDataSource,
+		NewApplicationIdentityProfileDataSource,
+		NewGatewayDataSource,
+
+		// Subscriptions
+		NewApplicationSKUsDataSource,
+		NewApplicationEntitlementDataSource,
+		NewApplicationEntitlementsDataSource,
+		NewSKUSubscriptionDataSource,
+		NewSKUSubscriptionsDataSource,
+
+		// Server-side lobbies
+		NewLobbyDataSource,
+
+		// Local helpers
+		NewColorDataSource,
 		NewLocalImageDataSource,
 		NewLocalFileDataSource,
-		NewInviteDataSource,
 	}
 }

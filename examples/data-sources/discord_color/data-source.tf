@@ -8,4 +8,4 @@ data "discord_color" "white" {
   rgb = [255, 255, 255]
 }
 
-# Use data.discord_color.blurple.dec for discord_role.color.
+# Use data.discord_color.blurple.dec for discord_role.colors.primary_color.

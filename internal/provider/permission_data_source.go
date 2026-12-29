@@ -41,6 +41,9 @@ func (d *permissionDataSource) Metadata(_ context.Context, req datasource.Metada
 func (d *permissionDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	keys := permissionKeys()
 	sorted := append([]string(nil), keys...)
+	for alias := range permissionAliases {
+		sorted = append(sorted, alias)
+	}
 	sort.Strings(sorted)
 	keyList := "`" + strings.Join(sorted, "`, `") + "`"
 
@@ -49,7 +52,7 @@ func (d *permissionDataSource) Schema(_ context.Context, _ datasource.SchemaRequ
 			"Set `allow` and/or `deny` to lists of permission keys and read back the decimal `allow_bits` / " +
 			"`deny_bits` to feed into `discord_role.permissions`, `discord_role_everyone.permissions` or a " +
 			"`discord_channel_permission` overwrite — no magic decimal masks.\n\n" +
-			"Supported permission keys: " + keyList + ".",
+			"The [Discord permission names](https://docs.discord.com/developers/topics/permissions#permissions-bitwise-permission-flags) and existing provider keys work interchangeably. Supported keys include " + keyList + ".",
 		Attributes: map[string]schema.Attribute{
 			"allow": schema.SetAttribute{
 				MarkdownDescription: "Permission keys to set in the allow bitfield.",

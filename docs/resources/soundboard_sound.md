@@ -3,12 +3,12 @@
 page_title: "discord_soundboard_sound Resource - discord"
 subcategory: ""
 description: |-
-  Manages a soundboard sound within a Discord guild.
+  Manages a guild soundboard sound https://docs.discord.com/developers/resources/soundboard#create-guild-soundboard-sound. Import with server_id/sound_id.
 ---
 
 # discord_soundboard_sound (Resource)
 
-Manages a soundboard sound within a Discord guild.
+Manages a [guild soundboard sound](https://docs.discord.com/developers/resources/soundboard#create-guild-soundboard-sound). Import with `server_id/sound_id`.
 
 ## Example Usage
 
@@ -32,17 +32,18 @@ resource "discord_soundboard_sound" "example" {
 
 ### Required
 
-- `name` (String) Sound name.
-- `server_id` (String) Snowflake ID of the guild the sound belongs to.
-- `sound_data_uri` (String) Base64 data URI of the sound file (mp3 or ogg). Write-only: uploaded at creation and not refreshed from the API.
+- `name` (String) Sound name, 2–32 characters.
+- `server_id` (String) Snowflake ID of the guild.
 
 ### Optional
 
-- `emoji_id` (String) Snowflake ID of a custom emoji shown for the sound.
-- `emoji_name` (String) Unicode emoji shown for the sound.
-- `volume` (Number) Playback volume of the sound, between 0 and 1.
+- `emoji_id` (String) Custom emoji ID. Mutually exclusive with `emoji_name`. Omit both attributes to leave an existing emoji alone.
+- `emoji_name` (String) Unicode emoji. Mutually exclusive with `emoji_id`. Set this to an empty string to remove either kind of emoji.
+- `sound_data_uri` (String) MP3 or Ogg data URI up to 512 KiB and 5.2 seconds. Required when creating or replacing. Discord does not return the data. Omit after import to keep the current file. Supplying a new file replaces the resource.
+- `volume` (Number) Volume between 0 and 1. Discord defaults to 1 at creation. Omit to keep the current value.
 
 ### Read-Only
 
 - `available` (Boolean) Whether the sound is available for use (may be false if the guild lost boosts).
+- `creator_id` (String) Uploader ID, when visible to the bot.
 - `id` (String) Snowflake ID of the soundboard sound.

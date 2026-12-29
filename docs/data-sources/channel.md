@@ -3,12 +3,12 @@
 page_title: "discord_channel Data Source - discord"
 subcategory: ""
 description: |-
-  Fetches a single Discord channel by id.
+  Reads a channel or thread https://docs.discord.com/developers/resources/channel#get-channel visible to the bot. Requires VIEW_CHANNEL for guild channels.
 ---
 
 # discord_channel (Data Source)
 
-Fetches a single Discord channel by id.
+Reads a [channel or thread](https://docs.discord.com/developers/resources/channel#get-channel) visible to the bot. Requires `VIEW_CHANNEL` for guild channels.
 
 ## Example Usage
 
@@ -21,6 +21,11 @@ output "general_name" {
   value = data.discord_channel.general.name
 }
 
+# A forum or media channel may report a default mode for matching post tags.
+output "tag_matching_mode" {
+  value = data.discord_channel.general.default_tag_setting
+}
+
 output "general_role_overwrites" {
   value = data.discord_channel.general.permissions.role_overwrites
 }
@@ -31,18 +36,65 @@ output "general_role_overwrites" {
 
 ### Required
 
-- `channel_id` (String) Snowflake ID of the channel.
+- `channel_id` (String) Snowflake ID of the channel or thread.
 
 ### Read-Only
 
-- `category` (String) Snowflake ID of the parent category, if any.
+- `applied_tags` (Set of String) Tag IDs applied to this post.
+- `archive_timestamp` (String) When the archive status last changed.
+- `archived` (Boolean) Whether the thread is archived.
+- `auto_archive_duration` (Number) Minutes of inactivity before archiving the thread.
+- `available_tags` (Attributes List) Available post tags in display order. (see [below for nested schema](#nestedatt--available_tags))
+- `bitrate` (Number) Voice bitrate in bits per second.
+- `bot_join_timestamp` (String) When the bot last joined the thread, if membership is returned.
+- `bot_member_flags` (Number) Bot thread membership flags, if returned.
+- `category` (String) Parent ID, retained for compatibility. For threads, this is the parent channel ID.
+- `create_timestamp` (String) When the thread was created, if available.
+- `default_auto_archive_duration` (Number) Default inactivity period in minutes for new threads.
+- `default_forum_layout` (Number) Default forum layout (0 unspecified, 1 list, 2 gallery).
+- `default_reaction_emoji_id` (String) Custom emoji ID for the default reaction.
+- `default_reaction_emoji_name` (String) Unicode default reaction.
+- `default_sort_order` (Number) Default post order (0 latest activity, 1 creation date).
+- `default_tag_setting` (String) Post tag matching mode reported by Discord, usually `match_all` or `match_some`. This [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) field is null when absent. An invalid response returns null with a warning for the affected channel.
+- `default_thread_rate_limit_per_user` (Number) Initial slowmode for new threads in seconds.
+- `flags` (Number) Raw channel flags.
+- `hide_media_download_options` (Boolean) Whether embedded media download options are hidden.
+- `id` (String) Channel or thread ID.
+- `invitable` (Boolean) Whether non-moderators can invite members to this private thread.
+- `is_spoiler_channel` (Boolean) Whether viewing the channel requires opting in.
+- `last_message_id` (String) ID of the latest message or post, if known.
+- `last_pin_timestamp` (String) Time of the latest pin, if present.
+- `locked` (Boolean) Whether the thread is locked.
+- `member_count` (Number) Approximate number of thread members, capped at 50.
+- `message_count` (Number) Number of messages in a thread. Can be inaccurate for older threads.
 - `name` (String) Channel name.
-- `nsfw` (Boolean) Whether the channel is marked NSFW.
+- `nsfw` (Boolean) Whether the channel is age-restricted.
+- `owner_id` (String) ID of the thread creator.
+- `parent_id` (String) Parent category or parent channel ID.
 - `permissions` (Attributes) The channel's permission overwrites. (see [below for nested schema](#nestedatt--permissions))
-- `position` (Number) Position of the channel.
-- `server_id` (String) Snowflake ID of the guild the channel belongs to.
-- `topic` (String) Channel topic.
-- `type` (Number) Channel type id.
+- `pinned` (Boolean) Whether the post is pinned in the parent channel.
+- `position` (Number) Channel position.
+- `rate_limit_per_user` (Number) Slowmode in seconds.
+- `require_tag` (Boolean) Whether new posts must include a tag.
+- `rtc_region` (String) Voice region ID, null for automatic selection.
+- `server_id` (String) Guild ID.
+- `topic` (String) Channel topic or post guidelines.
+- `total_message_sent` (Number) Total messages sent, including deleted messages.
+- `type` (Number) [Channel type](https://docs.discord.com/developers/resources/channel#channel-object-channel-types).
+- `user_limit` (Number) Voice or stage user limit. Zero means unlimited.
+- `video_quality_mode` (Number) Camera video quality mode.
+
+<a id="nestedatt--available_tags"></a>
+### Nested Schema for `available_tags`
+
+Read-Only:
+
+- `emoji_id` (String) Custom emoji ID.
+- `emoji_name` (String) Unicode emoji.
+- `id` (String) Tag ID.
+- `moderated` (Boolean) Whether applying this tag requires moderator permissions.
+- `name` (String) Tag name.
+
 
 <a id="nestedatt--permissions"></a>
 ### Nested Schema for `permissions`

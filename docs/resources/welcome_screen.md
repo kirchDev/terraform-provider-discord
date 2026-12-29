@@ -43,7 +43,7 @@ resource "discord_welcome_screen" "main" {
 ### Optional
 
 - `description` (String) Server description shown on the welcome screen.
-- `enabled` (Boolean) Whether the welcome screen is shown. Write-only — Discord does not return it, so it is not refreshed.
+- `enabled` (Boolean) Whether the welcome screen is shown. Read from the `WELCOME_SCREEN_ENABLED` guild feature.
 - `welcome_channels` (Attributes List) Channels highlighted on the welcome screen (max 5). (see [below for nested schema](#nestedatt--welcome_channels))
 
 <a id="nestedatt--welcome_channels"></a>

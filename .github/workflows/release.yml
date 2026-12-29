@@ -32,7 +32,7 @@ jobs:
     if: needs.release.outputs.release-created == 'true'
     permissions:
       contents: write
-    uses: kirchDev/workflows/.github/workflows/_publish-goreleaser.yml@794ad086b9cf6f31d468d3c8db3439153a351bda # v0.27.0
+    uses: kirchDev/workflows/.github/workflows/_publish-goreleaser.yml@0a717ed55ff19ce24c100bf33d61e99d1392c9ab # v0.28.0
     with:
       environment: release
       tag-name: ${{ needs.release.outputs.tag-name }}

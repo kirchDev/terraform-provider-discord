@@ -3,12 +3,12 @@
 page_title: "discord_invite Resource - discord"
 subcategory: ""
 description: |-
-  Creates an invite to a Discord channel. Invites are immutable: any change forces a new invite to be created.
+  Creates a guild channel invite. The bot needs Create Instant Invite to create it and Manage Channels or Manage Guild to revoke it. Only target_user_ids can change in place. Import using the invite code. Discord omits unique on read. Import needs Manage Channels or Manage Guild to recover creation metadata when absent from the invite, and access to the target list to recover targeted users. Omit unavailable creation settings until the bot has permission to read them and the state has been refreshed.
 ---
 
 # discord_invite (Resource)
 
-Creates an invite to a Discord channel. Invites are immutable: any change forces a new invite to be created.
+Creates a guild channel invite. The bot needs **Create Instant Invite** to create it and **Manage Channels** or **Manage Guild** to revoke it. Only `target_user_ids` can change in place. Import using the invite code. Discord omits `unique` on read. Import needs **Manage Channels** or **Manage Guild** to recover creation metadata when absent from the invite, and access to the target list to recover targeted users. Omit unavailable creation settings until the bot has permission to read them and the state has been refreshed.
 
 ## Example Usage
 
@@ -18,15 +18,32 @@ resource "discord_invite" "welcome" {
   max_age    = 86400 # 1 day, 0 = never expires
   max_uses   = 25    # 0 = unlimited
   temporary  = false
-  unique     = true
+  unique     = true # Request a fresh code on creation. Import keeps the existing code.
 }
 
-# A permanent invite that grants an opt-in role to whoever joins through it.
-# The bot needs Manage Roles, and the role must sit below the bot's own role.
+# Only these users may join. Editing this nonempty list keeps the code.
+# Omitting the list stops managing it. Revoke the invite to prevent all joins.
+# Use either this complete list or discord_invite_target_user for a given code.
+# The granted role must sit below the bot's highest role and needs Manage Roles.
 resource "discord_invite" "minecraft" {
-  channel_id = "456789012345678901"
-  max_age    = 0
-  role_ids   = [discord_role.minecraft.id]
+  channel_id      = "456789012345678901"
+  max_age         = 0
+  role_ids        = ["567890123456789012"]
+  target_user_ids = ["678901234567890123", "789012345678901234"]
+}
+
+# A stream invite for a user already streaming in a voice channel.
+resource "discord_invite" "stream" {
+  channel_id     = "456789012345678902"
+  target_type    = 1
+  target_user_id = "678901234567890123"
+}
+
+# Open an application with Discord's EMBEDDED flag in a voice channel.
+resource "discord_invite" "activity" {
+  channel_id            = "456789012345678902"
+  target_type           = 2
+  target_application_id = "890123456789012345"
 }
 ```
 
@@ -39,13 +56,33 @@ resource "discord_invite" "minecraft" {
 
 ### Optional
 
-- `max_age` (Number) Duration of the invite in seconds before expiry (0 never expires).
-- `max_uses` (Number) Maximum number of uses (0 is unlimited).
-- `role_ids` (Set of String) Snowflake IDs of roles granted automatically to a user who joins through this invite. The bot needs **Manage Roles**, and every role must sit **below the app's own highest role** and not be managed by an integration — a role that is not is refused before the invite is created, naming it. Roles are granted **on join only** (existing members get nothing), and a granted role **stays** after the invite expires or is deleted. Refreshed from the invite's `roles` on read, so a change made outside Terraform shows as drift; should Discord omit `roles` from the invite, the configured value is kept and drift is not detected. Changing the set creates a new invite.
-- `temporary` (Boolean) Whether the invite grants temporary membership.
-- `unique` (Boolean) Whether to always create a new unique invite rather than reusing a similar one.
+- `max_age` (Number) Lifetime in seconds from 0 to 604800 (7 days). Defaults to 86400. 0 never expires. An existing longer lifetime can stay unchanged until the invite needs replacement.
+- `max_uses` (Number) Maximum number of uses from 0 to 100. Defaults to 0 for unlimited uses.
+- `role_ids` (Set of String) Up to 250 snowflake IDs of roles granted automatically to a user who joins through this invite. The bot needs **Manage Roles**. Each role must sit **below the bot's highest role**. Integration-managed roles cannot be granted. Roles are granted **on join only** (existing members get nothing), and a granted role **stays** after the invite expires or is deleted. Refreshed from the invite's `roles` on read, so a change made outside Terraform shows as drift. If Discord omits `roles`, the configured value is kept. Changing the set creates a new invite.
+- `target_application_id` (String) Snowflake ID of an application with Discord's EMBEDDED flag. Requires `target_type = 2`.
+- `target_type` (Number) Voice channel invite target. Set 1 for a stream with `target_user_id` or 2 for an embedded application with `target_application_id`.
+- `target_user_id` (String) Snowflake ID of the user currently streaming in the voice channel. Requires `target_type = 1`.
+- `target_user_ids` (Set of String) Complete set of user IDs allowed to see and accept the invite. Do not combine with `discord_invite_target_user` for this invite. When adopting a list, include all current users first. Later plans remove users outside the set. Omit to stop managing the list without changing it. An empty set is rejected because removing all targets may open the invite to everyone. Revoke the invite to prevent all joins. Creation includes up to 1000 IDs immediately and adds any remaining IDs in batches of 1000. Updates require the inviter or **Manage Guild**. IDs are stored in state.
+- `temporary` (Boolean) Whether the invite grants temporary membership. Defaults to false on creation.
+- `unique` (Boolean) Whether to always create a new invite. Targeted invites require a new code and default to true. Other invites default to false and may reuse an existing code. Setting this creation option for the first time after import keeps the code.
 
 ### Read-Only
 
 - `code` (String) The invite code.
+- `created_at` (String) ISO 8601 creation timestamp, when available.
+- `expires_at` (String) ISO 8601 expiration timestamp, or null if absent or permanent.
+- `flags` (Number) Guild invite flags. Bit 0 marks a guest invite for a voice channel.
+- `guild_id` (String) Snowflake ID of the guild the invite belongs to.
+- `inviter_id` (String) Snowflake ID of the user who created the invite.
 - `url` (String) The full invite URL.
+
+## Import
+
+Import is supported using the following syntax:
+
+The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
+
+```shell
+# Omit creation settings that Discord cannot return with the bot's permissions.
+tofu import discord_invite.welcome abcdef
+```

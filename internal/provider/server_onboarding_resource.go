@@ -12,9 +12,12 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/kirchDev/terraform-provider-discord/internal/client"
@@ -23,13 +26,15 @@ import (
 // --- Guild onboarding (a singleton). The whole object — enabled, mode,
 // default_channel_ids and the prompts → options tree — round-trips through
 // GET/PUT /guilds/{server_id}/onboarding. Prompts are modelled as structured
-// nested attributes so drift is detected and imports are complete; the PUT
-// replaces the object wholesale, so every apply sends all four fields. ---
+// nested attributes so drift is detected and imports are complete. Discord
+// allows partial PUTs but does not document the effect of omitting a field.
+// Send all four fields and preserve unconfigured collections. ---
 
 var (
 	_ resource.Resource                = (*serverOnboardingResource)(nil)
 	_ resource.ResourceWithConfigure   = (*serverOnboardingResource)(nil)
 	_ resource.ResourceWithImportState = (*serverOnboardingResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*serverOnboardingResource)(nil)
 )
 
 // NewServerOnboardingResource returns a new discord_server_onboarding resource.
@@ -46,8 +51,9 @@ type serverOnboardingResource struct {
 // onboardingEmojiWire is Discord's partial emoji object as returned on a read
 // (`{id, name}`); on a write the fields are flattened to emoji_id / emoji_name.
 type onboardingEmojiWire struct {
-	ID   *string `json:"id"`
-	Name *string `json:"name"`
+	Animated bool    `json:"animated"`
+	ID       *string `json:"id"`
+	Name     *string `json:"name"`
 }
 
 type onboardingOptionWire struct {
@@ -79,14 +85,15 @@ type onboardingWire struct {
 // --- model (tfsdk) ---
 
 type onboardingOptionModel struct {
-	Key         types.String `tfsdk:"key"`
-	ID          types.String `tfsdk:"id"`
-	Title       types.String `tfsdk:"title"`
-	Description types.String `tfsdk:"description"`
-	EmojiID     types.String `tfsdk:"emoji_id"`
-	EmojiName   types.String `tfsdk:"emoji_name"`
-	ChannelIDs  types.Set    `tfsdk:"channel_ids"`
-	RoleIDs     types.Set    `tfsdk:"role_ids"`
+	EmojiAnimated types.Bool   `tfsdk:"emoji_animated"`
+	Key           types.String `tfsdk:"key"`
+	ID            types.String `tfsdk:"id"`
+	Title         types.String `tfsdk:"title"`
+	Description   types.String `tfsdk:"description"`
+	EmojiID       types.String `tfsdk:"emoji_id"`
+	EmojiName     types.String `tfsdk:"emoji_name"`
+	ChannelIDs    types.Set    `tfsdk:"channel_ids"`
+	RoleIDs       types.Set    `tfsdk:"role_ids"`
 }
 
 type onboardingPromptModel struct {
@@ -101,14 +108,15 @@ type onboardingPromptModel struct {
 }
 
 var onboardingOptionAttrTypes = map[string]attr.Type{
-	"key":         types.StringType,
-	"id":          types.StringType,
-	"title":       types.StringType,
-	"description": types.StringType,
-	"emoji_id":    types.StringType,
-	"emoji_name":  types.StringType,
-	"channel_ids": types.SetType{ElemType: types.StringType},
-	"role_ids":    types.SetType{ElemType: types.StringType},
+	"key":            types.StringType,
+	"id":             types.StringType,
+	"title":          types.StringType,
+	"description":    types.StringType,
+	"emoji_animated": types.BoolType,
+	"emoji_id":       types.StringType,
+	"emoji_name":     types.StringType,
+	"channel_ids":    types.SetType{ElemType: types.StringType},
+	"role_ids":       types.SetType{ElemType: types.StringType},
 }
 
 var onboardingPromptAttrTypes = map[string]attr.Type{
@@ -146,10 +154,10 @@ func (r *serverOnboardingResource) Schema(_ context.Context, _ resource.SchemaRe
 	}
 	stableKeyAttr := func(noun string) schema.StringAttribute {
 		return schema.StringAttribute{
-			MarkdownDescription: "Stable, caller-chosen key identifying this " + noun + " across applies. " +
+			MarkdownDescription: "Stable, non-empty key identifying this " + noun + " across applies. " +
 				"It is never sent to Discord — it is what lets the provider keep the id Discord assigned " +
 				"when the " + noun + " is renamed, reordered, or has siblings inserted around it. " +
-				"Changing a key retires that " + noun + " and creates a new one with a fresh id.",
+				"Changing a custom key retires that " + noun + " and creates a new one with a fresh id.",
 			Required: true,
 		}
 	}
@@ -157,14 +165,14 @@ func (r *serverOnboardingResource) Schema(_ context.Context, _ resource.SchemaRe
 		return schema.SetAttribute{MarkdownDescription: desc, ElementType: types.StringType, Optional: true, Computed: true}
 	}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages the onboarding configuration of a Community Discord guild (a singleton per guild). " +
+		MarkdownDescription: "Manages Community guild onboarding. Requires `MANAGE_GUILD` and `MANAGE_ROLES`. Discord checks the required number of default and writable channels when enabling onboarding. " +
 			"The `prompts` tree, `enabled`, `mode` and `default_channel_ids` are all refreshed from the API so drift is detected.\n\n" +
-			"**Adding `key` to an onboarding that predates it** — a configuration written before the attribute " +
-			"existed, or one you have just imported — keeps the ids Discord already assigned: nothing in state " +
-			"names an entry yet, so that one apply matches your new keys on by position. Add the keys on their " +
-			"own, leaving every entry where and as it is, and apply; make the other changes afterwards, when " +
-			"matching is on the keys alone and reordering, renaming and inserting are all safe. Move the list in " +
-			"that first apply and the plan fails rather than attaching an id to the wrong entry.",
+			"If the guild already has prompts and this resource is absent from state, you must import it by guild ID before configuring a non-empty `prompts` list. Changes to either collection since refresh require a new plan.\n\n" +
+			"**Adding keys after import or upgrading an unkeyed state** — Apply only the keys first, keeping the existing order and titles. " +
+			"Initial matching can depend on position and title. Changing the list at the same time can cause an error or assign new IDs. " +
+			"For entries that share a title, use the imported IDs as keys until their titles are distinct.\n\n" +
+			"Use stable, known keys to keep existing IDs visible in the plan. An unknown key, an unknown list or a title needed for initial matching can defer the affected IDs and identity checks until apply.\n\n" +
+			"If an older refresh saved duplicate prompt or option keys in state, the provider stops to protect existing IDs. " + onboardingStateRecovery,
 		Attributes: map[string]schema.Attribute{
 			"server_id": schema.StringAttribute{
 				MarkdownDescription: "Snowflake ID of the guild.",
@@ -184,13 +192,19 @@ func (r *serverOnboardingResource) Schema(_ context.Context, _ resource.SchemaRe
 				Default:             int64default.StaticInt64(0),
 				Validators:          []validator.Int64{int64OneOf(0, 1)},
 			},
-			"default_channel_ids": optComputedStrSet("Channel ids members are opted into by default."),
+			"default_channel_ids": schema.SetAttribute{
+				MarkdownDescription: "Channel IDs members are opted into by default. Omit this attribute or set it to `null` to keep the current IDs. Set `[]` to clear them when onboarding constraints allow it.",
+				ElementType:         types.StringType,
+				Optional:            true,
+				Computed:            true,
+				PlanModifiers:       []planmodifier.Set{setplanmodifier.UseNonNullStateForUnknown()},
+			},
 			"prompts": schema.ListNestedAttribute{
-				MarkdownDescription: "Ordered onboarding prompts shown to new members. Each prompt carries a caller-chosen `key` that identifies it across applies.",
+				MarkdownDescription: "Ordered onboarding prompts shown to new members. Each prompt carries a caller-chosen `key` that identifies it across applies. Omit this attribute or set it to `null` to keep the current prompts and options. Set `[]` to clear them. A wholly unknown prompt or option such as `prompts = [terraform_data.x.output]` can trigger `Missing Configuration for Required Attribute` during planning. Write each object in HCL and use expressions for its fields, e.g. `prompts = [{ key = \"interests\", type = 0, title = \"Interests\", options = terraform_data.x.output.options }]`.",
 				Optional:            true,
 				Computed:            true,
 				Validators:          []validator.List{uniqueNestedKey("prompt")},
-				PlanModifiers:       []planmodifier.List{onboardingIdentity()},
+				PlanModifiers:       []planmodifier.List{onboardingIdentity(), listplanmodifier.UseNonNullStateForUnknown()},
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"key":           stableKeyAttr("prompt"),
@@ -206,14 +220,15 @@ func (r *serverOnboardingResource) Schema(_ context.Context, _ resource.SchemaRe
 							Validators:          []validator.List{uniqueNestedKey("option")},
 							NestedObject: schema.NestedAttributeObject{
 								Attributes: map[string]schema.Attribute{
-									"key":         stableKeyAttr("option"),
-									"id":          snowflakeID("option"),
-									"title":       schema.StringAttribute{MarkdownDescription: "Option title.", Required: true},
-									"description": schema.StringAttribute{MarkdownDescription: "Option description.", Optional: true},
-									"emoji_id":    schema.StringAttribute{MarkdownDescription: "Snowflake ID of a custom emoji shown next to the option.", Optional: true},
-									"emoji_name":  schema.StringAttribute{MarkdownDescription: "Unicode emoji (or the name of a custom emoji) shown next to the option.", Optional: true},
-									"channel_ids": optComputedStrSet("Channel ids a member is opted into when selecting this option."),
-									"role_ids":    optComputedStrSet("Role ids granted when selecting this option."),
+									"key":            stableKeyAttr("option"),
+									"id":             snowflakeID("option"),
+									"title":          schema.StringAttribute{MarkdownDescription: "Option title.", Required: true},
+									"description":    schema.StringAttribute{MarkdownDescription: "Option description.", Optional: true},
+									"emoji_animated": schema.BoolAttribute{MarkdownDescription: "Whether the custom emoji is animated.", Optional: true, Computed: true},
+									"emoji_id":       schema.StringAttribute{MarkdownDescription: "Snowflake ID of a custom emoji shown next to the option.", Optional: true},
+									"emoji_name":     schema.StringAttribute{MarkdownDescription: "Unicode emoji (or the name of a custom emoji) shown next to the option.", Optional: true},
+									"channel_ids":    optComputedStrSet("Channel ids a member is opted into when selecting this option."),
+									"role_ids":       optComputedStrSet("Role ids granted when selecting this option."),
 								},
 							},
 						},
@@ -259,8 +274,37 @@ func nullIfEmpty(p *string) types.String {
 	return types.StringValue(*p)
 }
 
-// apply PUTs the whole onboarding object (the endpoint replaces it wholesale).
-func (r *serverOnboardingResource) apply(ctx context.Context, m *serverOnboardingResourceModel) error {
+// A saved plan (or a plan made with -refresh=false) may predate a Discord
+// edit. A full PUT would silently undo that edit, even if a different field
+// was the only planned change. Check both collections before writing.
+func (r *serverOnboardingResource) apply(ctx context.Context, config tfsdk.Config, m, prior *serverOnboardingResourceModel) error {
+	var cfg serverOnboardingResourceModel
+	if !config.Raw.IsFullyKnown() || config.Get(ctx, &cfg).HasError() {
+		return fmt.Errorf("onboarding configuration is not fully known. Resolve the inputs and create a new plan")
+	}
+	live := serverOnboardingResourceModel{ServerID: m.ServerID}
+	if prior != nil {
+		live.Prompts = prior.Prompts
+	}
+	if err := r.readInto(ctx, &live); err != nil {
+		return fmt.Errorf("cannot verify current onboarding before PUT: %w", err)
+	}
+	if prior != nil {
+		if !live.Prompts.Equal(prior.Prompts) || !live.DefaultChannelIDs.Equal(prior.DefaultChannelIDs) {
+			return fmt.Errorf("the Discord onboarding prompts or default_channel_ids changed since the last refresh. No update was sent. Create a new plan with refresh enabled and review the changes")
+		}
+	} else if len(live.Prompts.Elements()) > 0 && len(cfg.Prompts.Elements()) > 0 {
+		return fmt.Errorf("the Discord guild already has onboarding prompts. Import the resource by server_id before assigning prompt keys to preserve the existing prompt and option IDs")
+	}
+	if cfg.Prompts.IsNull() {
+		m.Prompts = live.Prompts
+	}
+	if cfg.DefaultChannelIDs.IsNull() {
+		m.DefaultChannelIDs = live.DefaultChannelIDs
+	}
+	if !known(m.Enabled) || !known(m.Mode) {
+		return fmt.Errorf("the onboarding plan is incomplete. Create a new plan with refresh enabled")
+	}
 	body := map[string]any{
 		"enabled": m.Enabled.ValueBool(),
 		"mode":    m.Mode.ValueInt64(),
@@ -270,7 +314,7 @@ func (r *serverOnboardingResource) apply(ctx context.Context, m *serverOnboardin
 	} else if ok {
 		body["default_channel_ids"] = ids
 	} else {
-		body["default_channel_ids"] = []string{}
+		return fmt.Errorf("missing planned default_channel_ids")
 	}
 	prompts, err := r.promptsBody(ctx, m)
 	if err != nil {
@@ -285,7 +329,7 @@ func (r *serverOnboardingResource) apply(ctx context.Context, m *serverOnboardin
 // is accepted; Discord replaces it with a real snowflake, read back in Read.
 func (r *serverOnboardingResource) promptsBody(ctx context.Context, m *serverOnboardingResourceModel) ([]map[string]any, error) {
 	if m.Prompts.IsNull() || m.Prompts.IsUnknown() {
-		return []map[string]any{}, nil
+		return nil, fmt.Errorf("missing planned prompts")
 	}
 	var prompts []onboardingPromptModel
 	if d := m.Prompts.ElementsAs(ctx, &prompts, false); d.HasError() {
@@ -318,6 +362,9 @@ func (r *serverOnboardingResource) promptsBody(ctx context.Context, m *serverOnb
 			}
 			if v := o.EmojiID; !v.IsNull() && !v.IsUnknown() {
 				entry["emoji_id"] = v.ValueString()
+				if known(o.EmojiAnimated) {
+					entry["emoji_animated"] = o.EmojiAnimated.ValueBool()
+				}
 			}
 			if v := o.EmojiName; !v.IsNull() && !v.IsUnknown() {
 				entry["emoji_name"] = v.ValueString()
@@ -357,7 +404,7 @@ func (r *serverOnboardingResource) Create(ctx context.Context, req resource.Crea
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.apply(ctx, &plan); err != nil {
+	if err := r.apply(ctx, req.Config, &plan, nil); err != nil {
 		resp.Diagnostics.AddError("Unable to set Discord onboarding", err.Error())
 		return
 	}
@@ -386,12 +433,13 @@ func (r *serverOnboardingResource) Read(ctx context.Context, req resource.ReadRe
 }
 
 func (r *serverOnboardingResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan serverOnboardingResourceModel
+	var plan, prior serverOnboardingResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.apply(ctx, &plan); err != nil {
+	if err := r.apply(ctx, req.Config, &plan, &prior); err != nil {
 		resp.Diagnostics.AddError("Unable to update Discord onboarding", err.Error())
 		return
 	}
@@ -402,9 +450,30 @@ func (r *serverOnboardingResource) Update(ctx context.Context, req resource.Upda
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
-// Delete is a no-op: onboarding cannot be removed, only reconfigured. Removing the
-// resource only drops it from state.
-func (r *serverOnboardingResource) Delete(_ context.Context, _ resource.DeleteRequest, _ *resource.DeleteResponse) {
+// The framework skips attribute plan modifiers on destroy.
+func (r *serverOnboardingResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		checkOnboardingRemoval(ctx, req.State, &resp.Diagnostics)
+	}
+}
+
+// Discord onboarding cannot be deleted. Forget only an unambiguous binding.
+func (r *serverOnboardingResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	checkOnboardingRemoval(ctx, req.State, &resp.Diagnostics)
+}
+
+func checkOnboardingRemoval(ctx context.Context, state tfsdk.State, diags *diag.Diagnostics) {
+	if state.Raw.IsNull() {
+		return
+	}
+	var prompts types.List
+	diags.Append(state.GetAttribute(ctx, path.Root("prompts"), &prompts)...)
+	if diags.HasError() {
+		return
+	}
+	if _, err := onboardingPrior(ctx, prompts); err != nil {
+		diags.AddError("Unable to remove onboarding from state", err.Error())
+	}
 }
 
 // ImportState accepts the guild id (the singleton key); Read then fully populates
@@ -413,27 +482,47 @@ func (r *serverOnboardingResource) ImportState(ctx context.Context, req resource
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("server_id"), req.ID)...)
 }
 
+// Unlike the read-only data source, the resource writes a complete copy
+// back. Distinguish missing fields from legitimate false and zero values.
+type onboardingReadPrompt struct {
+	ID           string                 `json:"id"`
+	Type         *int64                 `json:"type"`
+	Title        string                 `json:"title"`
+	SingleSelect *bool                  `json:"single_select"`
+	Required     *bool                  `json:"required"`
+	InOnboarding *bool                  `json:"in_onboarding"`
+	Options      []onboardingOptionWire `json:"options"`
+}
+
 // readInto refreshes the full onboarding object (scalars and the prompts tree).
 func (r *serverOnboardingResource) readInto(ctx context.Context, m *serverOnboardingResourceModel) error {
-	var a onboardingWire
+	// Discord does not store keys. Reject ambiguous local bindings even
+	// before a GET that could otherwise return 404 and drop this state.
+	prior, err := onboardingPrior(ctx, m.Prompts)
+	if err != nil {
+		return err
+	}
+	var a struct {
+		GuildID           string                 `json:"guild_id"`
+		Enabled           *bool                  `json:"enabled"`
+		Mode              *int64                 `json:"mode"`
+		DefaultChannelIDs []string               `json:"default_channel_ids"`
+		Prompts           []onboardingReadPrompt `json:"prompts"`
+	}
 	if err := r.client.Get(ctx, r.onboardingPath(m), &a); err != nil {
 		return err
 	}
-	m.Enabled = types.BoolValue(a.Enabled)
-	m.Mode = types.Int64Value(a.Mode)
+	if a.GuildID != m.ServerID.ValueString() || a.Enabled == nil || a.Mode == nil ||
+		a.Prompts == nil || a.DefaultChannelIDs == nil || !validSnowflakes(a.DefaultChannelIDs...) {
+		return fmt.Errorf("the onboarding response from Discord is incomplete or has a different guild_id. Check the guild and refresh before applying")
+	}
+	m.Enabled = types.BoolValue(*a.Enabled)
+	m.Mode = types.Int64Value(*a.Mode)
 	set, hasErr := setOfStrings(ctx, a.DefaultChannelIDs)
 	if hasErr {
 		return fmt.Errorf("building default_channel_ids state")
 	}
 	m.DefaultChannelIDs = set
-
-	// Read the keys out of the value being refreshed before overwriting it —
-	// Discord does not store them, so this is the only place they survive.
-	var diags diag.Diagnostics
-	prior := onboardingModelsFromList(ctx, m.Prompts, &diags)
-	if diags.HasError() {
-		return fmt.Errorf("reading the prompt keys already in state")
-	}
 
 	prompts, err := onboardingPromptsToState(ctx, a.Prompts, prior)
 	if err != nil {
@@ -443,11 +532,20 @@ func (r *serverOnboardingResource) readInto(ctx context.Context, m *serverOnboar
 	return nil
 }
 
-func onboardingPromptsToState(ctx context.Context, wire []onboardingPromptWire, prior []onboardingPromptModel) (types.List, error) {
+func onboardingPromptsToState(ctx context.Context, wire []onboardingReadPrompt, prior []onboardingPromptModel) (types.List, error) {
 	promptType := types.ObjectType{AttrTypes: onboardingPromptAttrTypes}
 	models := make([]onboardingPromptModel, 0, len(wire))
+	ids, keys := make(map[string]bool, len(wire)), make(map[string]bool, len(wire))
 	for i, p := range wire {
 		key, match := onboardingPromptKey(p.ID, i, prior)
+		if !validSnowflake(p.ID) || ids[p.ID] || p.Title == "" || len(p.Options) == 0 ||
+			p.Type == nil || p.Required == nil || p.SingleSelect == nil || p.InOnboarding == nil {
+			return types.ListNull(promptType), fmt.Errorf("invalid or ambiguous Discord onboarding prompt at index %d. Check its ID, title, type, flags and options before applying", i)
+		}
+		if keys[key.ValueString()] {
+			return types.ListNull(promptType), fmt.Errorf("an onboarding prompt key in state conflicts with a Discord ID. %s", onboardingStateRecovery)
+		}
+		ids[p.ID], keys[key.ValueString()] = true, true
 		var priorOptions []onboardingOptionModel
 		if match != nil {
 			var diags diag.Diagnostics
@@ -463,11 +561,11 @@ func onboardingPromptsToState(ctx context.Context, wire []onboardingPromptWire, 
 		models = append(models, onboardingPromptModel{
 			Key:          key,
 			ID:           types.StringValue(p.ID),
-			Type:         types.Int64Value(p.Type),
+			Type:         types.Int64Value(*p.Type),
 			Title:        types.StringValue(p.Title),
-			SingleSelect: types.BoolValue(p.SingleSelect),
-			Required:     types.BoolValue(p.Required),
-			InOnboarding: types.BoolValue(p.InOnboarding),
+			SingleSelect: types.BoolValue(*p.SingleSelect),
+			Required:     types.BoolValue(*p.Required),
+			InOnboarding: types.BoolValue(*p.InOnboarding),
 			Options:      options,
 		})
 	}
@@ -481,7 +579,17 @@ func onboardingPromptsToState(ctx context.Context, wire []onboardingPromptWire, 
 func onboardingOptionsToState(ctx context.Context, wire []onboardingOptionWire, prior []onboardingOptionModel) (types.List, error) {
 	optType := types.ObjectType{AttrTypes: onboardingOptionAttrTypes}
 	models := make([]onboardingOptionModel, 0, len(wire))
+	ids, keys := make(map[string]bool, len(wire)), make(map[string]bool, len(wire))
 	for i, o := range wire {
+		key := onboardingOptionKey(o.ID, i, prior)
+		if !validSnowflake(o.ID) || ids[o.ID] || o.Title == "" ||
+			o.ChannelIDs == nil || o.RoleIDs == nil || !validSnowflakes(o.ChannelIDs...) || !validSnowflakes(o.RoleIDs...) {
+			return types.ListNull(optType), fmt.Errorf("invalid or ambiguous Discord onboarding option at index %d. Check its ID, title, channels and roles before applying", i)
+		}
+		if keys[key.ValueString()] {
+			return types.ListNull(optType), fmt.Errorf("an onboarding option key in state conflicts with a Discord ID. %s", onboardingStateRecovery)
+		}
+		ids[o.ID], keys[key.ValueString()] = true, true
 		channelIDs, hadErr := setOfStrings(ctx, o.ChannelIDs)
 		if hadErr {
 			return types.ListNull(optType), fmt.Errorf("building option channel_ids state")
@@ -492,18 +600,22 @@ func onboardingOptionsToState(ctx context.Context, wire []onboardingOptionWire, 
 		}
 		emojiID, emojiName := types.StringNull(), types.StringNull()
 		if o.Emoji != nil {
+			if o.Emoji.ID != nil && !validSnowflake(*o.Emoji.ID) {
+				return types.ListNull(optType), fmt.Errorf("invalid Discord onboarding emoji ID at option index %d. Check the custom emoji before applying", i)
+			}
 			emojiID = nullIfEmpty(o.Emoji.ID)
 			emojiName = nullIfEmpty(o.Emoji.Name)
 		}
 		models = append(models, onboardingOptionModel{
-			Key:         onboardingOptionKey(o.ID, i, prior),
-			ID:          types.StringValue(o.ID),
-			Title:       types.StringValue(o.Title),
-			Description: nullIfEmpty(o.Description),
-			EmojiID:     emojiID,
-			EmojiName:   emojiName,
-			ChannelIDs:  channelIDs,
-			RoleIDs:     roleIDs,
+			Key:           key,
+			ID:            types.StringValue(o.ID),
+			Title:         types.StringValue(o.Title),
+			Description:   nullIfEmpty(o.Description),
+			EmojiID:       emojiID,
+			EmojiAnimated: types.BoolValue(o.Emoji != nil && o.Emoji.Animated),
+			EmojiName:     emojiName,
+			ChannelIDs:    channelIDs,
+			RoleIDs:       roleIDs,
 		})
 	}
 	list, d := types.ListValueFrom(ctx, optType, models)

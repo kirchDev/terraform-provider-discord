@@ -20,6 +20,6 @@ jobs:
       packages: read
       actions: read
       contents: read
-    uses: kirchDev/workflows/.github/workflows/_codeql.yml@1d7a1746b99aa4e6c717d044f37ea98d3a8f6bfc # v0.18.0
+    uses: kirchDev/workflows/.github/workflows/_codeql.yml@0a717ed55ff19ce24c100bf33d61e99d1392c9ab # v0.28.0
     with:
       languages: '["actions", "go", "javascript-typescript"]'

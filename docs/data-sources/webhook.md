@@ -3,12 +3,12 @@
 page_title: "discord_webhook Data Source - discord"
 subcategory: ""
 description: |-
-  Fetches a single Discord webhook by id.
+  Reads webhook metadata https://docs.discord.com/developers/resources/webhook#get-webhook including the sensitive execution URL when available. It is stored in state. Mark outputs that expose it as sensitive. The channel and guild lists exclude these URLs. Requires MANAGE_WEBHOOKS unless the application owns the webhook.
 ---
 
 # discord_webhook (Data Source)
 
-Fetches a single Discord webhook by id.
+Reads [webhook metadata](https://docs.discord.com/developers/resources/webhook#get-webhook) including the sensitive execution URL when available. It is stored in state. Mark outputs that expose it as sensitive. The channel and guild lists exclude these URLs. Requires `MANAGE_WEBHOOKS` unless the application owns the webhook.
 
 ## Example Usage
 
@@ -32,9 +32,17 @@ output "deploy_webhook_url" {
 
 ### Read-Only
 
-- `avatar_hash` (String) Webhook avatar hash.
-- `channel_id` (String) Snowflake ID of the channel the webhook posts to.
-- `guild_id` (String) Snowflake ID of the guild the webhook belongs to.
-- `name` (String) Webhook name.
-- `type` (Number) Webhook type.
-- `url` (String) Webhook execution URL (only available for incoming webhooks with a token).
+- `application_id` (String) Application that created the webhook.
+- `avatar_hash` (String) Default avatar hash.
+- `channel_id` (String) Destination channel ID.
+- `guild_id` (String) Destination guild ID.
+- `id` (String) Webhook ID.
+- `name` (String) Default webhook name.
+- `source_channel_id` (String) Followed announcement channel ID, if visible.
+- `source_channel_name` (String) Followed channel name.
+- `source_guild_icon` (String) Followed guild icon hash.
+- `source_guild_id` (String) Followed guild ID, if visible.
+- `source_guild_name` (String) Followed guild name.
+- `type` (Number) Webhook type (1 incoming, 2 channel follower, 3 application).
+- `url` (String, Sensitive) Execution URL of an incoming webhook when Discord returns its token. Treat this URL as a secret.
+- `user_id` (String) User who created the webhook.

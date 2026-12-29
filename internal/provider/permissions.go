@@ -72,6 +72,23 @@ var permissionFlags = []permissionFlag{
 	{"bypass_slowmode", 52},
 }
 
+// Prefer the established keys on read so old state is stable. Accept names
+// from the Discord permissions table on input, including channel overwrites.
+var permissionAliases = map[string]string{
+	"manage_guild_expressions":            "manage_emojis",
+	"send_messages_in_threads":            "send_thread_messages",
+	"use_embedded_activities":             "start_embedded_activities",
+	"view_creator_monetization_analytics": "view_monetization_analytics",
+	"create_guild_expressions":            "create_expressions",
+}
+
+func canonicalPermissionKey(key string) string {
+	if old, ok := permissionAliases[key]; ok {
+		return old
+	}
+	return key
+}
+
 // permissionKeys returns the permission keys in bit order.
 func permissionKeys() []string {
 	keys := make([]string, len(permissionFlags))
@@ -84,6 +101,7 @@ func permissionKeys() []string {
 // permissionBit returns 1<<Shift as a big.Int for the named permission key, and
 // whether the key is known.
 func permissionBit(key string) (*big.Int, bool) {
+	key = canonicalPermissionKey(key)
 	for _, f := range permissionFlags {
 		if f.Key == key {
 			return new(big.Int).Lsh(big.NewInt(1), f.Shift), true

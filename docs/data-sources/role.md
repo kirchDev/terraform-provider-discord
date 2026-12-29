@@ -33,10 +33,37 @@ output "moderator_permissions" {
 
 ### Read-Only
 
-- `color` (Number) Decimal RGB color of the role.
+- `color` (Number, Deprecated) Legacy primary RGB color. Prefer `colors.primary_color`.
+- `colors` (Attributes) Role colors as decimal RGB values. A gradient or holographic style requires the `ENHANCED_ROLE_COLORS` guild feature. (see [below for nested schema](#nestedatt--colors))
+- `flags` (Number) Role flags.
 - `hoist` (Boolean) Whether the role is displayed separately in the member list.
+- `icon_hash` (String) Role icon hash.
 - `managed` (Boolean) Whether the role is managed by an integration.
 - `mentionable` (Boolean) Whether the role is mentionable.
 - `name` (String) Role name.
 - `permissions` (String) Permission bitfield as a decimal string.
 - `position` (Number) Position of the role in the hierarchy.
+- `tags` (Attributes) Role associations and subscription metadata, when present. (see [below for nested schema](#nestedatt--tags))
+- `unicode_emoji` (String) Standard emoji displayed as the role icon.
+
+<a id="nestedatt--colors"></a>
+### Nested Schema for `colors`
+
+Read-Only:
+
+- `primary_color` (Number) Primary RGB color. Use `0` for no color.
+- `secondary_color` (Number) Secondary RGB color for a gradient.
+- `tertiary_color` (Number) Holographic style. Discord requires primary, secondary and tertiary values of `11127295`, `16759788` and `16761760` respectively.
+
+
+<a id="nestedatt--tags"></a>
+### Nested Schema for `tags`
+
+Read-Only:
+
+- `available_for_purchase` (Boolean) Whether this role can be purchased.
+- `bot_id` (String) Associated bot ID.
+- `guild_connections` (Boolean) Whether this is a linked role.
+- `integration_id` (String) Associated integration ID.
+- `premium_subscriber` (Boolean) Whether this is the guild's Booster role.
+- `subscription_listing_id` (String) Subscription listing ID.

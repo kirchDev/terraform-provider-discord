@@ -34,6 +34,10 @@ type webhookResource struct {
 }
 
 type webhookResourceModel struct {
+	Type          types.Int64  `tfsdk:"type"`
+	UserID        types.String `tfsdk:"user_id"`
+	ApplicationID types.String `tfsdk:"application_id"`
+	AvatarHash    types.String `tfsdk:"avatar_hash"`
 	ChannelID     types.String `tfsdk:"channel_id"`
 	ID            types.String `tfsdk:"id"`
 	Name          types.String `tfsdk:"name"`
@@ -49,8 +53,13 @@ func (r *webhookResource) Metadata(_ context.Context, req resource.MetadataReque
 
 func (r *webhookResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages a webhook attached to a Discord channel.",
+		MarkdownDescription: "Manages an [incoming webhook](https://docs.discord.com/developers/resources/webhook#create-webhook) on a channel. Requires `MANAGE_WEBHOOKS`. Both `token` and `url` are sensitive and stored in state. Mark outputs that expose them as sensitive. Use `discord_channel_follow` for an announcement subscription.",
 		Attributes: map[string]schema.Attribute{
+			"type":           schema.Int64Attribute{Computed: true, MarkdownDescription: "Webhook type (1 for an incoming webhook)."},
+			"user_id":        schema.StringAttribute{Computed: true, MarkdownDescription: "ID of the user who created the webhook, if returned."},
+			"application_id": schema.StringAttribute{Computed: true, MarkdownDescription: "Application that created the webhook, if any."},
+			"avatar_hash":    schema.StringAttribute{Computed: true, MarkdownDescription: "Default avatar hash."},
+
 			"channel_id": schema.StringAttribute{
 				MarkdownDescription: "Snowflake ID of the channel the webhook posts to.",
 				Required:            true,
@@ -61,11 +70,11 @@ func (r *webhookResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"name": schema.StringAttribute{
-				MarkdownDescription: "Name of the webhook.",
+				MarkdownDescription: "Name of the webhook (1–80 characters). Discord reserves names containing `discord` or `clyde`, regardless of case.",
 				Required:            true,
 			},
 			"avatar_data_uri": schema.StringAttribute{
-				MarkdownDescription: "Base64 image data URI for the webhook avatar. Write-only: not refreshed from the API.",
+				MarkdownDescription: "Base64 image data URI for the webhook avatar. Use an empty string to reset it. Discord only returns the avatar hash.",
 				Optional:            true,
 			},
 			"guild_id": schema.StringAttribute{
@@ -77,12 +86,11 @@ func (r *webhookResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				MarkdownDescription: "Secret token used to execute the webhook.",
 				Computed:            true,
 				Sensitive:           true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"url": schema.StringAttribute{
-				MarkdownDescription: "The full webhook execution URL.",
+				MarkdownDescription: "Full webhook execution URL, including its secret token.",
+				Sensitive:           true,
 				Computed:            true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 		},
 	}
@@ -102,11 +110,8 @@ func (r *webhookResource) Configure(_ context.Context, req resource.ConfigureReq
 
 // webhookAttributes mirrors a Discord webhook object.
 type webhookAttributes struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	ChannelID string `json:"channel_id"`
-	GuildID   string `json:"guild_id"`
-	Token     string `json:"token"`
+	webhookInfo
+	Token string `json:"token"`
 }
 
 func (r *webhookResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -118,12 +123,16 @@ func (r *webhookResource) Create(ctx context.Context, req resource.CreateRequest
 
 	body := map[string]any{"name": plan.Name.ValueString()}
 	if v := plan.AvatarDataURI; !v.IsNull() && !v.IsUnknown() {
-		body["avatar"] = v.ValueString()
+		body["avatar"] = nullableText(v)
 	}
 
 	var created webhookAttributes
 	if err := r.client.Write(ctx, "POST", "/channels/"+plan.ChannelID.ValueString()+"/webhooks", body, &created); err != nil {
 		resp.Diagnostics.AddError("Unable to create Discord webhook", err.Error())
+		return
+	}
+	if !validSnowflake(created.ID) {
+		resp.Diagnostics.AddError("Unexpected Discord webhook", "Discord did not return a valid webhook ID.")
 		return
 	}
 	plan.ID = types.StringValue(created.ID)
@@ -161,7 +170,7 @@ func (r *webhookResource) Update(ctx context.Context, req resource.UpdateRequest
 
 	body := map[string]any{"name": plan.Name.ValueString(), "channel_id": plan.ChannelID.ValueString()}
 	if v := plan.AvatarDataURI; !v.IsNull() && !v.IsUnknown() {
-		body["avatar"] = v.ValueString()
+		body["avatar"] = nullableText(v)
 	}
 	if err := r.client.Write(ctx, "PATCH", "/webhooks/"+plan.ID.ValueString(), body, nil); err != nil {
 		resp.Diagnostics.AddError("Unable to update Discord webhook", err.Error())
@@ -188,6 +197,10 @@ func (r *webhookResource) Delete(ctx context.Context, req resource.DeleteRequest
 
 // ImportState accepts the webhook id.
 func (r *webhookResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !validSnowflake(req.ID) {
+		resp.Diagnostics.AddError("Invalid webhook import ID", "Expected a webhook ID.")
+		return
+	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 }
 
@@ -198,15 +211,24 @@ func (r *webhookResource) readInto(ctx context.Context, m *webhookResourceModel)
 	if err := r.client.Get(ctx, "/webhooks/"+m.ID.ValueString(), &a); err != nil {
 		return err
 	}
-	m.ID = types.StringValue(a.ID)
-	m.Name = types.StringValue(a.Name)
+	if a.ID != m.ID.ValueString() {
+		return fmt.Errorf("received a different webhook ID")
+	}
+	m.Type = types.Int64Value(a.Type)
+	m.ApplicationID = types.StringPointerValue(a.ApplicationID)
+	m.UserID = types.StringPointerValue(a.User.ID)
+	m.AvatarHash = types.StringPointerValue(a.Avatar)
+	m.Name = types.StringPointerValue(a.Name)
 	m.ChannelID = types.StringValue(a.ChannelID)
 	m.GuildID = types.StringValue(a.GuildID)
-	m.Token = types.StringValue(a.Token)
-	if a.Token != "" {
-		m.URL = types.StringValue("https://discord.com/api/webhooks/" + a.ID + "/" + a.Token)
-	} else {
-		m.URL = types.StringNull()
-	}
+	m.Token = nullIfEmpty(&a.Token)
+	m.URL = a.executionURL()
 	return nil
+}
+
+func (a webhookAttributes) executionURL() types.String {
+	if a.Token == "" {
+		return types.StringNull()
+	}
+	return types.StringValue("https://discord.com/api/webhooks/" + a.ID + "/" + a.Token)
 }

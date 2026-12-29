@@ -14,7 +14,7 @@ func TestAccChannelPermissions_SyncConflictAllKinds(t *testing.T) {
 	newMockDiscord(t)
 	for _, kind := range []string{"text", "voice", "news", "stage", "forum", "media"} {
 		t.Run(kind, func(t *testing.T) {
-			resource.UnitTest(t, resource.TestCase{
+			resource.Test(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
 				Steps: []resource.TestStep{{
 					Config: `

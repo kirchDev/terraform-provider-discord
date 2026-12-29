@@ -59,7 +59,7 @@ func (r *memberNicknameResource) Schema(_ context.Context, _ resource.SchemaRequ
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"nick": schema.StringAttribute{
-				MarkdownDescription: "Nickname to set for the member.",
+				MarkdownDescription: "Nickname to set (up to 32 characters). Use an empty string to clear it. For the current bot, this uses `/members/@me`.",
 				Required:            true,
 			},
 		},
@@ -81,16 +81,26 @@ func (r *memberNicknameResource) Configure(_ context.Context, req resource.Confi
 // writePath resolves the member-modify endpoint. Changing the bot's OWN nickname
 // must go through /members/@me (needs CHANGE_NICKNAME); any other member uses
 // /members/{user_id} (needs MANAGE_NICKNAMES). Reads always use /members/{user_id}.
-func (r *memberNicknameResource) writePath(ctx context.Context, m *memberNicknameResourceModel) string {
-	if botID, err := r.client.BotUserID(ctx); err == nil && botID == m.UserID.ValueString() {
-		return "/guilds/" + m.ServerID.ValueString() + "/members/@me"
+func (r *memberNicknameResource) writePath(ctx context.Context, m *memberNicknameResourceModel) (string, error) {
+	botID, err := r.client.BotUserID(ctx)
+	if err != nil {
+		return "", err
 	}
-	return memberPath(m.ServerID.ValueString(), m.UserID.ValueString())
+	if !validSnowflake(botID) {
+		return "", fmt.Errorf("missing or invalid bot user ID")
+	}
+	if botID == m.UserID.ValueString() {
+		return memberPath(m.ServerID.ValueString(), "@me"), nil
+	}
+	return memberPath(m.ServerID.ValueString(), m.UserID.ValueString()), nil
 }
 
-// apply PATCHes the member with the desired nick.
 func (r *memberNicknameResource) apply(ctx context.Context, m *memberNicknameResourceModel) error {
-	return r.client.Write(ctx, "PATCH", r.writePath(ctx, m), map[string]any{"nick": m.Nick.ValueString()}, nil)
+	route, err := r.writePath(ctx, m)
+	if err != nil {
+		return err
+	}
+	return r.client.Write(ctx, "PATCH", route, map[string]any{"nick": nullableText(m.Nick)}, nil)
 }
 
 func (r *memberNicknameResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -151,7 +161,12 @@ func (r *memberNicknameResource) Delete(ctx context.Context, req resource.Delete
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.client.Write(ctx, "PATCH", r.writePath(ctx, &state), map[string]any{"nick": nil}, nil); err != nil && !notFound(err) {
+	route, err := r.writePath(ctx, &state)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to identify Discord bot before clearing nickname", err.Error())
+		return
+	}
+	if err := r.client.Write(ctx, "PATCH", route, map[string]any{"nick": nil}, nil); err != nil && !notFound(err) {
 		resp.Diagnostics.AddError("Unable to clear Discord member nickname", err.Error())
 	}
 }
@@ -173,6 +188,6 @@ func (r *memberNicknameResource) readInto(ctx context.Context, m *memberNickname
 	if err := r.client.Get(ctx, memberPath(m.ServerID.ValueString(), m.UserID.ValueString()), &a); err != nil {
 		return err
 	}
-	m.Nick = types.StringPointerValue(a.Nick)
+	m.Nick = keepClearedText(m.Nick, a.Nick)
 	return nil
 }

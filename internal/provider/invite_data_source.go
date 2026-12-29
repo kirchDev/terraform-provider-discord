@@ -2,13 +2,13 @@ package provider
 
 import (
 	"context"
-	"fmt"
+	"net/url"
+	"strconv"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-
-	"github.com/kirchDev/terraform-provider-discord/internal/client"
 )
 
 var (
@@ -22,19 +22,18 @@ func NewInviteDataSource() datasource.DataSource {
 }
 
 type inviteDataSource struct {
-	client *client.Client
+	inviteDataSourceClient
 }
 
 type inviteDataSourceModel struct {
-	Code      types.String `tfsdk:"code"`
-	ChannelID types.String `tfsdk:"channel_id"`
-	GuildID   types.String `tfsdk:"guild_id"`
-	Uses      types.Int64  `tfsdk:"uses"`
-	MaxUses   types.Int64  `tfsdk:"max_uses"`
-	MaxAge    types.Int64  `tfsdk:"max_age"`
-	Temporary types.Bool   `tfsdk:"temporary"`
-	URL       types.String `tfsdk:"url"`
-	RoleIDs   types.Set    `tfsdk:"role_ids"`
+	inviteDetails
+	WithCounts               types.Bool   `tfsdk:"with_counts"`
+	WithMetadata             types.Bool   `tfsdk:"with_metadata"`
+	MetadataAvailable        types.Bool   `tfsdk:"metadata_available"`
+	ApproximateMemberCount   types.Int64  `tfsdk:"approximate_member_count"`
+	ApproximatePresenceCount types.Int64  `tfsdk:"approximate_presence_count"`
+	GuildScheduledEventID    types.String `tfsdk:"guild_scheduled_event_id"`
+	GuildScheduledEventName  types.String `tfsdk:"guild_scheduled_event_name"`
 }
 
 func (d *inviteDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -42,36 +41,32 @@ func (d *inviteDataSource) Metadata(_ context.Context, req datasource.MetadataRe
 }
 
 func (d *inviteDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	attrs := inviteAttributes()
+	attrs["code"] = schema.StringAttribute{MarkdownDescription: "Invite code.", Required: true, Validators: []validator.String{inviteCodeValidator}}
+	attrs["with_counts"] = schema.BoolAttribute{MarkdownDescription: "Request approximate member and presence counts. Defaults to true.", Optional: true}
+	attrs["with_metadata"] = schema.BoolAttribute{
+		MarkdownDescription: "Also retrieve usage metadata from the channel's invite list (**Manage Channels**) or, if forbidden, the guild list (**Manage Guild**). Defaults to false.",
+		Optional:            true,
+	}
+	attrs["metadata_available"] = schema.BoolAttribute{MarkdownDescription: "Whether Discord returned usage, limits and temporary membership metadata.", Computed: true}
+	attrs["uses"] = schema.Int64Attribute{MarkdownDescription: "Usage count. Defaults to 0 when metadata is missing.", Computed: true}
+	attrs["max_uses"] = schema.Int64Attribute{MarkdownDescription: "Maximum uses. 0 means unlimited or missing metadata.", Computed: true}
+	attrs["max_age"] = schema.Int64Attribute{MarkdownDescription: "Lifetime in seconds. 0 means permanent or missing metadata.", Computed: true}
+	attrs["temporary"] = schema.BoolAttribute{MarkdownDescription: "Whether membership is temporary. Defaults to false when metadata is missing.", Computed: true}
+	attrs["approximate_member_count"] = schema.Int64Attribute{MarkdownDescription: "Approximate member count, if returned.", Computed: true}
+	attrs["approximate_presence_count"] = schema.Int64Attribute{MarkdownDescription: "Approximate online member count, if returned.", Computed: true}
+	attrs["guild_scheduled_event_id"] = schema.StringAttribute{
+		MarkdownDescription: "Snowflake ID of the guild scheduled event to include when resolving the invite.",
+		Optional:            true,
+		Validators:          []validator.String{inviteSnowflakeValidator},
+	}
+	attrs["guild_scheduled_event_name"] = schema.StringAttribute{MarkdownDescription: "Name of the requested guild scheduled event if Discord includes it.", Computed: true}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Fetches a single Discord invite by its code.",
-		Attributes: map[string]schema.Attribute{
-			"code":       schema.StringAttribute{MarkdownDescription: "Invite code.", Required: true},
-			"channel_id": schema.StringAttribute{MarkdownDescription: "Snowflake ID of the channel the invite points to.", Computed: true},
-			"guild_id":   schema.StringAttribute{MarkdownDescription: "Snowflake ID of the guild the invite belongs to.", Computed: true},
-			"uses":       schema.Int64Attribute{MarkdownDescription: "Number of times the invite has been used.", Computed: true},
-			"max_uses":   schema.Int64Attribute{MarkdownDescription: "Maximum number of uses (0 is unlimited).", Computed: true},
-			"max_age":    schema.Int64Attribute{MarkdownDescription: "Duration in seconds after which the invite expires (0 never expires).", Computed: true},
-			"temporary":  schema.BoolAttribute{MarkdownDescription: "Whether the invite grants temporary membership.", Computed: true},
-			"url":        schema.StringAttribute{MarkdownDescription: "Full invite URL.", Computed: true},
-			"role_ids": schema.SetAttribute{
-				MarkdownDescription: "Snowflake IDs of the roles granted to a user who joins through the invite (empty when it grants none).",
-				ElementType:         types.StringType,
-				Computed:            true,
-			},
-		},
+		MarkdownDescription: "Fetches a Discord invite by code. Resolving a code usually omits usage metadata. " +
+			"Enable `with_metadata` for a guild channel invite or check `metadata_available` before using " +
+			"`uses`, `max_age`, `max_uses` or `temporary`. These attributes retain their historical defaults when absent.",
+		Attributes: attrs,
 	}
-}
-
-func (d *inviteDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
-	}
-	c, ok := req.ProviderData.(*client.Client)
-	if !ok {
-		resp.Diagnostics.AddError("Unexpected Data Source Configure Type", fmt.Sprintf("Expected *client.Client, got: %T.", req.ProviderData))
-		return
-	}
-	d.client = c
 }
 
 func (d *inviteDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
@@ -81,53 +76,45 @@ func (d *inviteDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 		return
 	}
 
-	var inv struct {
-		Code      string `json:"code"`
-		Uses      int64  `json:"uses"`
-		MaxUses   int64  `json:"max_uses"`
-		MaxAge    int64  `json:"max_age"`
-		Temporary bool   `json:"temporary"`
-		Channel   *struct {
-			ID string `json:"id"`
-		} `json:"channel"`
-		Guild *struct {
-			ID string `json:"id"`
-		} `json:"guild"`
-		Roles []struct {
-			ID string `json:"id"`
-		} `json:"roles"`
+	query := url.Values{}
+	query.Set("with_counts", strconv.FormatBool(data.WithCounts.IsNull() || data.WithCounts.ValueBool()))
+	if id := data.GuildScheduledEventID.ValueString(); id != "" {
+		query.Set("guild_scheduled_event_id", id)
 	}
-	if err := d.client.Get(ctx, "/invites/"+data.Code.ValueString()+"?with_counts=true", &inv); err != nil {
+	code := data.Code.ValueString()
+	var inv inviteLookup
+	if err := d.client.Get(ctx, invitePath(code)+"?"+query.Encode(), &inv); err != nil {
 		resp.Diagnostics.AddError("Unable to read Discord invite", err.Error())
 		return
 	}
-
-	if inv.Channel != nil {
-		data.ChannelID = types.StringValue(inv.Channel.ID)
-	} else {
-		data.ChannelID = types.StringNull()
+	if data.WithMetadata.ValueBool() {
+		if inv.Channel.id().IsNull() {
+			resp.Diagnostics.AddError("Unable to read Discord invite metadata", "with_metadata requires an invite with a guild channel.")
+			return
+		}
+		if err := inv.loadMetadata(ctx, d.client); err != nil {
+			resp.Diagnostics.AddError("Unable to read Discord invite metadata", err.Error())
+			return
+		}
 	}
-	if inv.Guild != nil {
-		data.GuildID = types.StringValue(inv.Guild.ID)
-	} else {
-		data.GuildID = types.StringNull()
-	}
-	data.Uses = types.Int64Value(inv.Uses)
-	data.MaxUses = types.Int64Value(inv.MaxUses)
-	data.MaxAge = types.Int64Value(inv.MaxAge)
-	data.Temporary = types.BoolValue(inv.Temporary)
-	data.URL = types.StringValue("https://discord.gg/" + data.Code.ValueString())
-
-	roleIDs := make([]string, 0, len(inv.Roles))
-	for _, role := range inv.Roles {
-		roleIDs = append(roleIDs, role.ID)
-	}
-	set, failed := setOfStrings(ctx, roleIDs)
-	if failed {
-		resp.Diagnostics.AddError("Unable to read Discord invite", "converting role_ids")
+	// Preserve the configured code even if Discord canonicalizes it.
+	inv.Code = code
+	details, err := inv.details(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to read Discord invite", err.Error())
 		return
 	}
-	data.RoleIDs = set
-
+	data.inviteDetails = details
+	data.MetadataAvailable = types.BoolValue(inv.Uses != nil && inv.MaxUses != nil && inv.MaxAge != nil && inv.Temporary != nil)
+	// Preserve the original scalar defaults for existing configurations.
+	data.Uses = types.Int64Value(data.Uses.ValueInt64())
+	data.MaxUses = types.Int64Value(data.MaxUses.ValueInt64())
+	data.MaxAge = types.Int64Value(data.MaxAge.ValueInt64())
+	data.Temporary = types.BoolValue(data.Temporary.ValueBool())
+	data.ApproximateMemberCount = types.Int64PointerValue(inv.ApproximateMemberCount)
+	data.ApproximatePresenceCount = types.Int64PointerValue(inv.ApproximatePresenceCount)
+	if event := inv.GuildScheduledEvent; event != nil {
+		data.GuildScheduledEventName = types.StringPointerValue(event.Name)
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }

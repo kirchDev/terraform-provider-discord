@@ -94,6 +94,8 @@ func mimeForFile(path string) string {
 		return "image/jpeg"
 	case ".gif":
 		return "image/gif"
+	case ".avif":
+		return "image/avif"
 	case ".webp":
 		return "image/webp"
 	case ".mp3":

@@ -3,12 +3,12 @@
 page_title: "discord_member Data Source - discord"
 subcategory: ""
 description: |-
-  Fetches a single Discord guild member by user id.
+  Fetches one guild member by user ID. Avatar and banner hashes refer to the guild profile.
 ---
 
 # discord_member (Data Source)
 
-Fetches a single Discord guild member by user id.
+Fetches one guild member by user ID. Avatar and banner hashes refer to the guild profile.
 
 ## Example Usage
 
@@ -33,7 +33,24 @@ output "alice_roles" {
 
 ### Read-Only
 
-- `global_name` (String) Account display (global) name.
-- `nick` (String) Member nickname in the guild.
-- `roles` (Set of String) Snowflake IDs of the roles assigned to the member.
+- `avatar_decoration_asset` (String) Avatar decoration asset hash.
+- `avatar_decoration_sku_id` (String) Avatar decoration SKU ID.
+- `avatar_hash` (String) Guild-specific avatar hash.
+- `banner_hash` (String) Guild-specific banner hash.
+- `bot` (Boolean) Whether this account is a bot.
+- `bypasses_verification` (Boolean) Whether this member is exempt from guild verification.
+- `communication_disabled_until` (String) Timeout expiration. A past timestamp or null means no active timeout.
+- `deaf` (Boolean) Whether the member is deafened in voice channels.
+- `flags` (Number) Guild member flags.
+- `global_name` (String) Global display name.
+- `joined_at` (String) Time the member joined the guild.
+- `mute` (Boolean) Whether the member is muted in voice channels.
+- `nameplate_asset` (String) Nameplate asset path.
+- `nameplate_label` (String) Nameplate label.
+- `nameplate_palette` (String) Nameplate palette.
+- `nameplate_sku_id` (String) Nameplate SKU ID.
+- `nick` (String) Guild nickname.
+- `pending` (Boolean) Whether membership screening is pending.
+- `premium_since` (String) Time the member started boosting this guild.
+- `roles` (Set of String) Assigned role IDs, excluding `@everyone`.
 - `username` (String) Account username.

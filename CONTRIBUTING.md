@@ -17,7 +17,7 @@ This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.
 
 Requirements:
 
-- **Go 1.27+** (the provider; `go.mod` pins `toolchain go1.27.4`, which Go fetches on its own), `golangci-lint` and `govulncheck` (`go install golang.org/x/vuln/cmd/govulncheck@latest`)
+- **Go 1.27+** (the provider; `go.mod` pins `toolchain go1.27.5`, which Go fetches on its own), `golangci-lint` and `govulncheck` (`go install golang.org/x/vuln/cmd/govulncheck@latest`)
 - Node **24+** and **pnpm 12** (the meta layer: lint/format/hooks/release tooling)
 - `git`; OpenTofu or Terraform to load the built binary
 - A Discord bot token (`DISCORD_TOKEN`) if you want to run against the live API
@@ -45,7 +45,9 @@ make build     # builds the provider binary
 | `pnpm check`                  | Runs `lint` and `format`.                 |
 | `pnpm check:fix`              | Auto-fix lint + format issues.            |
 
-The same commands run in CI — keep them green before you push.
+The Go unit tests run without a Terraform CLI. For `make testacc`, the mock harness looks for `tofu` and then `terraform` on `PATH`. Set `TF_ACC_TERRAFORM_PATH` to select a specific binary. The tests use local HTTP servers and synthetic credentials.
+
+After editing a schema description or example, run `make docs` with `jq` and either CLI installed. The generator builds the local provider. Set `TFPLUGINDOCS_VERSION` to reproduce a particular version of the documentation tool.
 
 ## Branching & PRs
 

@@ -29,5 +29,5 @@ resource "discord_guild_widget" "main" {
 
 ### Optional
 
-- `channel_id` (String) Snowflake ID of the channel the widget generates invites for.
+- `channel_id` (String) Channel ID for widget invites. Omit to keep the current setting. An empty string disables invites.
 - `enabled` (Boolean) Whether the widget is enabled.
