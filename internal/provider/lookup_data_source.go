@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
+	"unicode"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -68,6 +70,11 @@ func (d *lookupDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 
 func lookupID(what string) schema.StringAttribute {
 	return schema.StringAttribute{Required: true, MarkdownDescription: "Snowflake ID of the " + what + ".", Validators: []validator.String{snowflakeValidator{}}}
+}
+
+// Escape opaque identifiers separately with url.PathEscape when building routes.
+func validOpaqueSegment(id string) bool {
+	return id != "" && id != "." && id != ".." && strings.IndexFunc(id, unicode.IsControl) < 0
 }
 
 func validSnowflake(id string) bool {

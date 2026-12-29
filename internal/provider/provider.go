@@ -213,6 +213,9 @@ func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resourc
 		NewApplicationCommandResource,
 		NewApplicationEmojiResource,
 		NewApplicationRoleConnectionMetadataResource,
+
+		// Subscriptions
+		NewTestEntitlementResource,
 	}
 }
 
@@ -300,7 +303,15 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewApplicationEmojiDataSource,
 		NewApplicationEmojisDataSource,
 		NewApplicationRoleConnectionMetadataDataSource,
+		NewApplicationActivityInstanceDataSource,
 		NewGatewayDataSource,
+
+		// Subscriptions
+		NewApplicationSKUsDataSource,
+		NewApplicationEntitlementDataSource,
+		NewApplicationEntitlementsDataSource,
+		NewSKUSubscriptionDataSource,
+		NewSKUSubscriptionsDataSource,
 
 		// Local helpers
 		NewColorDataSource,
