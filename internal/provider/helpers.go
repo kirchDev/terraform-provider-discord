@@ -6,10 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/kirchDev/terraform-provider-discord/internal/client"
@@ -141,3 +145,34 @@ func findInList[T any](ctx context.Context, c *client.Client, path, id string, i
 
 // known reports whether an attribute has a concrete value, including false and zero.
 func known(v attr.Value) bool { return v != nil && !v.IsNull() && !v.IsUnknown() }
+
+// Unlike other image data fields, custom emojis explicitly support WebP
+// and AVIF uploads in addition to the generic Discord image formats.
+var emojiMediaTypes = []string{"image/jpeg", "image/jpg", "image/gif", "image/png", "image/webp", "image/avif"}
+
+// Images are opaque to the provider. Validate the data URI before attempting
+// an upload, without echoing the configured bytes in diagnostics.
+func checkProfileImage(diags *diag.Diagnostics, name string, value types.String) {
+	if !known(value) {
+		return
+	}
+	emoji := name == "image_data_uri"
+	if !emoji && value.ValueString() == "" {
+		return
+	}
+	mime, raw, err := decodeDataURI(value.ValueString())
+	if err != nil || !strings.HasPrefix(mime, "image/") || emoji && !slices.Contains(emojiMediaTypes, mime) || len(raw) == 0 {
+		diags.AddAttributeError(path.Root(name), "Invalid application image", "Provide a non-empty base64 image data URI.")
+	} else if emoji && len(raw) > 256*1024 {
+		diags.AddAttributeError(path.Root(name), "Application emoji image too large", "Discord accepts at most 256 KiB after decoding the image.")
+	}
+}
+
+func checkStringLength(diags *diag.Diagnostics, p path.Path, v types.String, minLength, maxLength int) {
+	if !known(v) {
+		return
+	}
+	if n := utf8.RuneCountInString(v.ValueString()); n < minLength || n > maxLength {
+		diags.AddAttributeError(p, "Invalid string length", fmt.Sprintf("Expected between %d and %d characters, got %d.", minLength, maxLength, n))
+	}
+}

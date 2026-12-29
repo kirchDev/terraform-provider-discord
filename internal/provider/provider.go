@@ -179,6 +179,8 @@ func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resourc
 		NewSoundboardSoundResource,
 
 		// Applications
+		NewApplicationResource,
+		NewApplicationBotResource,
 		NewApplicationCommandResource,
 		NewApplicationEmojiResource,
 	}
@@ -219,6 +221,7 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 
 		// Applications
 		NewApplicationDataSource,
+		NewApplicationBotDataSource,
 		NewApplicationCommandDataSource,
 
 		// Local helpers
