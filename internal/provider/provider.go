@@ -229,6 +229,8 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewServerDataSource,
 		NewServersDataSource,
 		NewGuildPreviewDataSource,
+		NewGuildTemplateDataSource,
+		NewGuildTemplatesDataSource,
 		NewGuildWidgetDataSource,
 		NewGuildVanityURLDataSource,
 		NewWelcomeScreenDataSource,

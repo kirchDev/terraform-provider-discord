@@ -3,20 +3,21 @@
 page_title: "discord_guild_template Resource - discord"
 subcategory: ""
 description: |-
-  Manages a guild template — a reusable snapshot of a Discord guild's structure.
+  Manages a guild template https://docs.discord.com/developers/resources/guild-template and its metadata. Requires MANAGE_GUILD. Import with server_id/code. Synchronization is explicit because it replaces the saved snapshot.
 ---
 
 # discord_guild_template (Resource)
 
-Manages a guild template — a reusable snapshot of a Discord guild's structure.
+Manages a [guild template](https://docs.discord.com/developers/resources/guild-template) and its metadata. Requires `MANAGE_GUILD`. Import with `server_id/code`. Synchronization is explicit because it replaces the saved snapshot.
 
 ## Example Usage
 
 ```terraform
 resource "discord_guild_template" "starter" {
-  server_id   = "123456789012345678"
-  name        = "Community Starter"
-  description = "Baseline channels and roles for new communities."
+  server_id     = "123456789012345678"
+  name          = "Community Starter"
+  description   = "Baseline channels and roles for new communities."
+  sync_revision = "1" # Change after reviewing updates to the source guild.
 }
 ```
 
@@ -30,9 +31,14 @@ resource "discord_guild_template" "starter" {
 
 ### Optional
 
-- `description` (String) Template description.
+- `description` (String) Template description, up to 120 characters. Use an empty string to clear it.
+- `sync_revision` (String) Change this value to sync the template to the guild's current state. Creating a template always captures the current state. Omitting or removing this value leaves the snapshot unchanged.
 
 ### Read-Only
 
 - `code` (String) Short template code used to share the template.
+- `created_at` (String) Creation time.
+- `creator_id` (String) Template creator ID.
+- `is_dirty` (Boolean) Whether the source guild has changes that have not been synchronized, if known.
+- `updated_at` (String) Last synchronization time.
 - `usage_count` (Number) Number of times the template has been used.
