@@ -176,9 +176,11 @@ func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resourc
 		NewForumPostResource,
 
 		// Members and moderation
+		NewGuildBotProfileResource,
 		NewMemberNicknameResource,
 		NewMemberRoleResource,
 		NewMemberRolesResource,
+		NewMemberFlagsResource,
 		NewGuildBanResource,
 		NewAutoModerationRuleResource,
 
@@ -232,11 +234,13 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewChannelDataSource,
 		NewChannelsDataSource,
 		NewVoiceRegionsDataSource,
+		NewVoiceStateDataSource,
 
 		// Members and moderation
 		NewUserDataSource,
 		NewMemberDataSource,
 		NewMembersDataSource,
+		NewGuildBanDataSource,
 		NewBansDataSource,
 
 		// Invites and webhooks

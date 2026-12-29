@@ -32,3 +32,7 @@ func (r *resourceClient) Configure(_ context.Context, req resource.ConfigureRequ
 func resourceID(what string) schema.StringAttribute {
 	return schema.StringAttribute{Required: true, MarkdownDescription: "Snowflake ID of the " + what + ".", Validators: []validator.String{snowflakeValidator{}}, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}}
 }
+
+func assignedID(what string) schema.StringAttribute {
+	return schema.StringAttribute{Computed: true, MarkdownDescription: "Snowflake ID of the " + what + ".", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}}
+}

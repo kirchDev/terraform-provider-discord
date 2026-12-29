@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
@@ -11,86 +12,68 @@ import (
 	"github.com/kirchDev/terraform-provider-discord/internal/client"
 )
 
-var (
-	_ datasource.DataSource              = (*memberDataSource)(nil)
-	_ datasource.DataSourceWithConfigure = (*memberDataSource)(nil)
-)
+func memberColumns() map[string]schema.Attribute {
+	columns := map[string]schema.Attribute{
+		"user_id":                      lookupString("User ID."),
+		"username":                     lookupString("Account username."),
+		"global_name":                  lookupString("Global display name."),
+		"bot":                          lookupBool("Whether this account is a bot."),
+		"nick":                         lookupString("Guild nickname."),
+		"roles":                        schema.SetAttribute{Computed: true, ElementType: types.StringType, MarkdownDescription: "Assigned role IDs, excluding `@everyone`."},
+		"avatar_hash":                  lookupString("Guild-specific avatar hash."),
+		"banner_hash":                  lookupString("Guild-specific banner hash."),
+		"joined_at":                    lookupString("Time the member joined the guild."),
+		"premium_since":                lookupString("Time the member started boosting this guild."),
+		"deaf":                         lookupBool("Whether the member is deafened in voice channels."),
+		"mute":                         lookupBool("Whether the member is muted in voice channels."),
+		"flags":                        lookupInt("Guild member flags."),
+		"bypasses_verification":        lookupBool("Whether this member is exempt from guild verification."),
+		"pending":                      lookupBool("Whether membership screening is pending."),
+		"communication_disabled_until": lookupString("Timeout expiration. A past timestamp or null means no active timeout."),
+	}
+	addCollectibleColumns(columns)
+	return columns
+}
 
-// NewMemberDataSource returns a new discord_member data source.
+func memberValues(m memberAttributes) lookupFields {
+	v := lookupFields{
+		"user_id":                      types.StringValue(m.User.ID),
+		"username":                     types.StringValue(m.User.Username),
+		"global_name":                  types.StringPointerValue(m.User.GlobalName),
+		"bot":                          types.BoolValue(m.User.Bot),
+		"nick":                         types.StringPointerValue(m.Nick),
+		"roles":                        stringSetValue(m.Roles),
+		"avatar_hash":                  types.StringPointerValue(m.Avatar),
+		"banner_hash":                  types.StringPointerValue(m.Banner),
+		"joined_at":                    types.StringPointerValue(m.JoinedAt),
+		"premium_since":                types.StringPointerValue(m.PremiumSince),
+		"deaf":                         types.BoolValue(m.Deaf),
+		"mute":                         types.BoolValue(m.Mute),
+		"flags":                        types.Int64Value(m.Flags),
+		"bypasses_verification":        types.BoolValue(m.Flags&memberFlagBypassesVerification != 0),
+		"pending":                      types.BoolPointerValue(m.Pending),
+		"communication_disabled_until": types.StringPointerValue(m.CommunicationDisabledUntil),
+	}
+	addCollectibleValues(v, m.Decoration, m.Collectibles)
+	return v
+}
+
 func NewMemberDataSource() datasource.DataSource {
-	return &memberDataSource{}
-}
-
-type memberDataSource struct {
-	client *client.Client
-}
-
-type memberDataSourceModel struct {
-	ServerID   types.String `tfsdk:"server_id"`
-	UserID     types.String `tfsdk:"user_id"`
-	Nick       types.String `tfsdk:"nick"`
-	Roles      types.Set    `tfsdk:"roles"`
-	Username   types.String `tfsdk:"username"`
-	GlobalName types.String `tfsdk:"global_name"`
-}
-
-func (d *memberDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_member"
-}
-
-func (d *memberDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
-	resp.Schema = schema.Schema{
-		MarkdownDescription: "Fetches a single Discord guild member by user id.",
-		Attributes: map[string]schema.Attribute{
-			"server_id": schema.StringAttribute{MarkdownDescription: "Snowflake ID of the guild.", Required: true},
-			"user_id":   schema.StringAttribute{MarkdownDescription: "Snowflake ID of the user.", Required: true},
-			"nick":      schema.StringAttribute{MarkdownDescription: "Member nickname in the guild.", Computed: true},
-			"roles": schema.SetAttribute{
-				MarkdownDescription: "Snowflake IDs of the roles assigned to the member.",
-				ElementType:         types.StringType,
-				Computed:            true,
-			},
-			"username":    schema.StringAttribute{MarkdownDescription: "Account username.", Computed: true},
-			"global_name": schema.StringAttribute{MarkdownDescription: "Account display (global) name.", Computed: true},
+	columns := memberColumns()
+	columns["server_id"] = lookupID("guild")
+	columns["user_id"] = lookupID("user")
+	return &lookupDataSource{
+		name: "member", description: "Fetches one guild member by user ID. Avatar and banner hashes refer to the guild profile.", attributes: columns,
+		read: func(ctx context.Context, c *client.Client, v lookupFields) error {
+			var m memberAttributes
+			if err := c.Get(ctx, memberPath(v.text("server_id"), v.text("user_id")), &m); err != nil {
+				return err
+			}
+			if m.User.ID != v.text("user_id") {
+				return fmt.Errorf("received a different guild member ID")
+			}
+			maps.Copy(v, memberValues(m))
+			return nil
 		},
 	}
-}
-
-func (d *memberDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
-	}
-	c, ok := req.ProviderData.(*client.Client)
-	if !ok {
-		resp.Diagnostics.AddError("Unexpected Data Source Configure Type", fmt.Sprintf("Expected *client.Client, got: %T.", req.ProviderData))
-		return
-	}
-	d.client = c
-}
-
-func (d *memberDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
-	var data memberDataSourceModel
-	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	var a memberAttributes
-	if err := d.client.Get(ctx, memberPath(data.ServerID.ValueString(), data.UserID.ValueString()), &a); err != nil {
-		resp.Diagnostics.AddError("Unable to read Discord member", err.Error())
-		return
-	}
-
-	roles, diags := types.SetValueFrom(ctx, types.StringType, a.Roles)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	data.Nick = types.StringPointerValue(a.Nick)
-	data.Roles = roles
-	data.Username = types.StringValue(a.User.Username)
-	data.GlobalName = types.StringPointerValue(a.User.GlobalName)
-
-	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }

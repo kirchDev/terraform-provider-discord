@@ -3,12 +3,12 @@
 page_title: "discord_members Data Source - discord"
 subcategory: ""
 description: |-
-  Fetches the members of a Discord guild (server). This requires the GUILD_MEMBERS privileged intent to be enabled for the bot. Returns a single page of up to 1000 members; it does not paginate further.
+  Lists guild members across all pages. Requires the bot's GUILD_MEMBERS privileged intent. Use query for a limited prefix search. The results are stored in state.
 ---
 
 # discord_members (Data Source)
 
-Fetches the members of a Discord guild (server). This requires the `GUILD_MEMBERS` privileged intent to be enabled for the bot. Returns a single page of up to 1000 members; it does not paginate further.
+Lists guild members across all pages. Requires the bot's `GUILD_MEMBERS` privileged intent. Use `query` for a limited prefix search. The results are stored in state.
 
 ## Example Usage
 
@@ -25,6 +25,10 @@ data "discord_members" "all" {
 
 - `server_id` (String) Snowflake ID of the guild.
 
+### Optional
+
+- `query` (String) Match the start of a username or nickname. Discord limits search results to 1,000 members. Omit to read all pages.
+
 ### Read-Only
 
 - `members` (Attributes List) Members of the guild. (see [below for nested schema](#nestedatt--members))
@@ -34,6 +38,25 @@ data "discord_members" "all" {
 
 Read-Only:
 
-- `nick` (String) Guild-specific nickname of the member.
-- `roles` (Set of String) Snowflake IDs of the roles assigned to the member.
-- `user_id` (String) Snowflake ID of the member's user.
+- `avatar_decoration_asset` (String) Avatar decoration asset hash.
+- `avatar_decoration_sku_id` (String) Avatar decoration SKU ID.
+- `avatar_hash` (String) Guild-specific avatar hash.
+- `banner_hash` (String) Guild-specific banner hash.
+- `bot` (Boolean) Whether this account is a bot.
+- `bypasses_verification` (Boolean) Whether this member is exempt from guild verification.
+- `communication_disabled_until` (String) Timeout expiration. A past timestamp or null means no active timeout.
+- `deaf` (Boolean) Whether the member is deafened in voice channels.
+- `flags` (Number) Guild member flags.
+- `global_name` (String) Global display name.
+- `joined_at` (String) Time the member joined the guild.
+- `mute` (Boolean) Whether the member is muted in voice channels.
+- `nameplate_asset` (String) Nameplate asset path.
+- `nameplate_label` (String) Nameplate label.
+- `nameplate_palette` (String) Nameplate palette.
+- `nameplate_sku_id` (String) Nameplate SKU ID.
+- `nick` (String) Guild nickname.
+- `pending` (Boolean) Whether membership screening is pending.
+- `premium_since` (String) Time the member started boosting this guild.
+- `roles` (Set of String) Assigned role IDs, excluding `@everyone`.
+- `user_id` (String) User ID.
+- `username` (String) Account username.

@@ -1,8 +1,10 @@
 package provider
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -36,4 +38,29 @@ func resourceState(t *testing.T, r resource.Resource, input string) tfsdk.State 
 		t.Fatal(err)
 	}
 	return tfsdk.State{Schema: sr.Schema, Raw: raw}
+}
+
+func assertReadStatus(t *testing.T, newResource func() resource.Resource, input, route string) {
+	t.Helper()
+	for _, code := range []int{403, 404} {
+		t.Run(fmt.Sprintf("%s/%d", route, code), func(t *testing.T) {
+			r := newResource()
+			mockResource(t, r, func(w http.ResponseWriter, req *http.Request) {
+				if req.Method != "GET" || req.URL.RequestURI() != route {
+					t.Errorf("unexpected request %s %s", req.Method, req.URL)
+				}
+				http.Error(w, `{"message":"test error"}`, code)
+			})
+			prior := resourceState(t, r, input)
+			resp := resource.ReadResponse{State: prior}
+			r.Read(t.Context(), resource.ReadRequest{State: prior}, &resp)
+			if code == 404 {
+				if resp.Diagnostics.HasError() || !resp.State.Raw.IsNull() {
+					t.Fatalf("expected 404 to drop state: %v", resp.Diagnostics)
+				}
+			} else if !resp.Diagnostics.HasError() || !resp.State.Raw.Equal(prior.Raw) || !strings.Contains(fmt.Sprint(resp.Diagnostics.Errors()), "403") {
+				t.Fatalf("expected failure preserving state: %v", resp.Diagnostics)
+			}
+		})
+	}
 }
