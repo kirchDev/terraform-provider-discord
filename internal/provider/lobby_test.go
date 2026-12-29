@@ -151,14 +151,15 @@ func TestLobbyMemberPreservesFlags(t *testing.T) {
 			})
 			// A no-op adoption must be possible even with missing flags.
 			m := lobbyMemberModel{LobbyID: types.StringValue("7"), ApplicationID: types.StringValue("30"), UserID: types.StringValue("2"), Name: types.StringValue("secret"), Metadata: types.MapNull(types.StringType)}
-			if err := r.put(t.Context(), &m); err != nil || puts.Load() != 0 || m.Flags.IsNull() != (tc.flags == "null") || m.CanLink.ValueBool() != (tc.flags == "1" || tc.flags == "3") {
+			if err := r.put(t.Context(), &m, nil); err != nil || puts.Load() != 0 || m.Flags.IsNull() != (tc.flags == "null") || m.CanLink.ValueBool() != (tc.flags == "1" || tc.flags == "3") {
 				t.Fatalf("adoption %v / %v", m, err)
 			}
 			// Stale state must never grant or revoke a privilege.
+			prior := m
 			m.Name = types.StringValue("new")
 			m.Metadata = types.MapNull(types.StringType)
 			m.Flags = types.Int64Value(1)
-			err := r.put(t.Context(), &m)
+			err := r.put(t.Context(), &m, &prior)
 			if (tc.wantErr == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.wantErr) || puts.Load() != tc.wantPuts {
 				t.Errorf("flags %s: %v (PUTs %d)", tc.flags, err, puts.Load())
 			}

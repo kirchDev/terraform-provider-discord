@@ -108,6 +108,7 @@ func NewGuildAuditLogDataSource() datasource.DataSource {
 	attrs := map[string]schema.Attribute{
 		"server_id":       lookupID("guild"),
 		"user_id":         optionalLookupID("Filter by acting user or application ID."),
+		"target_id":       optionalLookupID("Filter by affected object ID. Only the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) defines this query parameter. The read fails if any entry has a different or missing target."),
 		"action_type":     schema.Int64Attribute{Optional: true, MarkdownDescription: "Filter by audit event number."},
 		"before":          optionalLookupID("Fetch newer-first entries below this entry ID."),
 		"after":           schema.StringAttribute{Optional: true, MarkdownDescription: "Fetch older-first entries above this ID. Use `0` to start at the oldest available entry."},
@@ -122,7 +123,10 @@ func NewGuildAuditLogDataSource() datasource.DataSource {
 	}
 	return &lookupDataSource{name: "guild_audit_log", description: "Reads one filtered window of the [guild audit log](https://docs.discord.com/developers/resources/audit-log#get-guild-audit-log). Requires VIEW_AUDIT_LOG. Entries expire after 45 days. Before and after are mutually exclusive.", attributes: attrs,
 		read: func(ctx context.Context, c *client.Client, v lookupFields) error {
-			query := queryFields(v, "user_id", "action_type", "before", "after", "limit")
+			if id := v["target_id"]; id != nil && (id.IsUnknown() || known(id) && !validSnowflake(v.text("target_id"))) {
+				return fmt.Errorf("target_id must be a known Discord snowflake before reading the audit log")
+			}
+			query := queryFields(v, "user_id", "target_id", "action_type", "before", "after", "limit")
 			if query.Has("before") && query.Has("after") {
 				return fmt.Errorf("choose either before or after")
 			}
@@ -144,6 +148,15 @@ func NewGuildAuditLogDataSource() datasource.DataSource {
 			}
 			if result.Entries == nil {
 				return fmt.Errorf("missing guild audit entries")
+			}
+			// Filtering locally could return a truncated window and unrelated
+			// users or webhooks. Reject the entire response before projection.
+			if target := query.Get("target_id"); target != "" {
+				for _, entry := range result.Entries {
+					if entry.Target == nil || *entry.Target != target {
+						return fmt.Errorf("audit log entry did not confirm the requested target_id. Discord may have ignored this OpenAPI filter")
+					}
+				}
 			}
 			v["application_command_ids"] = assetIDs(result.Commands)
 			v["auto_moderation_rule_ids"] = assetIDs(result.Rules)

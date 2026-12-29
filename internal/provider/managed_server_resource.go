@@ -331,35 +331,87 @@ func (r *managedServerResource) buildBody(m *managedServerResourceModel) map[str
 	return body
 }
 
-// Discord accepts a full features array. Merge only the four documented
-// switches requested by the configuration into a fresh snapshot, never the
-// computed features stored in a possibly stale plan.
-func (r *managedServerResource) apply(ctx context.Context, config *managedServerResourceModel) error {
-	route := "/guilds/" + config.ServerID.ValueString()
-	body := r.buildBody(config)
+// Adoption has no prior Terraform state. Only the settings supplied for
+// adoption may be written to the existing guild.
+func (r *managedServerResource) apply(ctx context.Context, plan *managedServerResourceModel) error {
+	return r.patch(ctx, plan, nil)
+}
+
+// Compare the same scalar wire values used by buildBody, including JSON null
+// for explicit clears. Image bytes only exist in state, so guard a new upload
+// or clear with the hash observed when planning.
+func (r *managedServerResource) filterPatch(body map[string]any, prior, live *managedServerResourceModel) error {
+	before, current := r.buildBody(prior), r.buildBody(live)
+	images := map[string][2]types.String{
+		"icon":             {prior.IconHash, live.IconHash},
+		"splash":           {prior.SplashHash, live.SplashHash},
+		"banner":           {prior.BannerHash, live.BannerHash},
+		"discovery_splash": {prior.DiscoverySplashHash, live.DiscoverySplashHash},
+		"home_header":      {prior.HomeHeaderHash, live.HomeHeaderHash},
+	}
+	for key, want := range body {
+		if hashes, image := images[key]; image {
+			if old, set := before[key]; (set && want == old) || (want == nil && hashes[1].IsNull()) {
+				delete(body, key)
+			} else if !hashes[0].Equal(hashes[1]) {
+				return fmt.Errorf("guild %s changed since planning. Review the image and plan again", key)
+			}
+		} else if want == current[key] {
+			delete(body, key)
+		} else if current[key] != before[key] {
+			return fmt.Errorf("guild %s changed since planning. Review the guild and plan again", key)
+		}
+	}
+	return nil
+}
+
+// Discord accepts a full features array. Merge planned switch changes into
+// a fresh snapshot, preserving all other flags including unknown ones.
+func (r *managedServerResource) patch(ctx context.Context, plan, prior *managedServerResourceModel) error {
+	route := "/guilds/" + plan.ServerID.ValueString()
+	body := r.buildBody(plan)
+	var before managedServerResourceModel
+	if prior != nil {
+		before = *prior
+	}
 	switches := []struct {
-		name  string
-		value types.Bool
+		name          string
+		value, before types.Bool
 	}{
-		{"COMMUNITY", config.Community},
-		{"DISCOVERABLE", config.Discoverable},
-		{"INVITES_DISABLED", config.InvitesDisabled},
-		{"RAID_ALERTS_DISABLED", config.RaidAlertsDisabled},
+		{"COMMUNITY", plan.Community, before.Community},
+		{"DISCOVERABLE", plan.Discoverable, before.Discoverable},
+		{"INVITES_DISABLED", plan.InvitesDisabled, before.InvitesDisabled},
+		{"RAID_ALERTS_DISABLED", plan.RaidAlertsDisabled, before.RaidAlertsDisabled},
 	}
 	needsFeatures := false
 	for _, feature := range switches {
 		needsFeatures = needsFeatures || known(feature.value)
 	}
-	if needsFeatures || known(config.OwnerID) {
-		var current guildAttributes
-		if err := r.client.Get(ctx, route, &current); err != nil {
+	if prior != nil || needsFeatures || known(plan.OwnerID) {
+		// Both levels are required, non-negative fields. A missing or
+		// null value must not look like an intentional downgrade to zero.
+		current := guildAttributes{VerificationLevel: -1, ExplicitContentFilter: -1}
+		if err := r.getGuild(ctx, plan.ServerID.ValueString(), &current); err != nil {
 			return err
 		}
-		if known(config.OwnerID) && current.OwnerID != config.OwnerID.ValueString() {
+		if known(plan.OwnerID) && current.OwnerID != plan.OwnerID.ValueString() {
 			return fmt.Errorf("owner_id differs from the current guild owner. Bots cannot transfer guild ownership. Remove owner_id from configuration")
 		}
 		if needsFeatures && current.Features == nil {
 			return fmt.Errorf("response omitted the guild features. Refusing to replace an unknown feature list")
+		}
+		if prior != nil {
+			if known(plan.VerificationLevel) && current.VerificationLevel < 0 ||
+				known(plan.ExplicitContentFilter) && current.ExplicitContentFilter < 0 {
+				return fmt.Errorf("response omitted the guild verification level or explicit content filter")
+			}
+			live := *prior
+			if err := live.refresh(ctx, &current); err != nil {
+				return err
+			}
+			if err := r.filterPatch(body, prior, &live); err != nil {
+				return err
+			}
 		}
 		features := slices.Clone(current.Features)
 		for _, feature := range switches {
@@ -367,8 +419,12 @@ func (r *managedServerResource) apply(ctx context.Context, config *managedServer
 				continue
 			}
 			enabled := feature.value.ValueBool()
-			if enabled == slices.Contains(features, feature.name) {
+			active := slices.Contains(features, feature.name)
+			if enabled == active {
 				continue
+			}
+			if prior != nil && !feature.before.Equal(types.BoolValue(active)) {
+				return fmt.Errorf("guild feature %s changed since planning. Review the guild and plan again", feature.name)
 			}
 			if enabled {
 				features = append(features, feature.name)
@@ -387,15 +443,14 @@ func (r *managedServerResource) apply(ctx context.Context, config *managedServer
 }
 
 func (r *managedServerResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan, config managedServerResourceModel
+	var plan managedServerResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	// Adopt the live guild: apply the configured settings (never POST a new guild).
-	if err := r.apply(ctx, &config); err != nil {
+	if err := r.apply(ctx, &plan); err != nil {
 		resp.Diagnostics.AddError("Unable to adopt Discord guild", err.Error())
 		return
 	}
@@ -427,14 +482,19 @@ func (r *managedServerResource) Read(ctx context.Context, req resource.ReadReque
 }
 
 func (r *managedServerResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan, config managedServerResourceModel
+	var plan, prior managedServerResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	if err := r.apply(ctx, &config); err != nil {
+	if !known(plan.ServerID) || !plan.ServerID.Equal(prior.ServerID) || !plan.ID.Equal(prior.ID) || !plan.ID.Equal(plan.ServerID) {
+		resp.Diagnostics.AddError("Unexpected guild identity", "The planned guild differs from the one in state. Plan again.")
+		return
+	}
+
+	if err := r.patch(ctx, &plan, &prior); err != nil {
 		resp.Diagnostics.AddError("Unable to update Discord guild", err.Error())
 		return
 	}
@@ -458,14 +518,28 @@ func (r *managedServerResource) ImportState(ctx context.Context, req resource.Im
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 }
 
+func (r *managedServerResource) getGuild(ctx context.Context, id string, a *guildAttributes) error {
+	if err := r.client.Get(ctx, "/guilds/"+id, a); err != nil {
+		return err
+	}
+	if a.ID != id {
+		return fmt.Errorf("expected guild %q, got %q", id, a.ID)
+	}
+	return nil
+}
+
 // readInto GETs the guild and fills the computed fields. The *_data_uri inputs
 // are deliberately not refreshed (Discord only returns hashes), so they never
 // drift.
 func (r *managedServerResource) readInto(ctx context.Context, m *managedServerResourceModel) error {
 	var a guildAttributes
-	if err := r.client.Get(ctx, "/guilds/"+m.ServerID.ValueString(), &a); err != nil {
+	if err := r.getGuild(ctx, m.ServerID.ValueString(), &a); err != nil {
 		return err
 	}
+	return m.refresh(ctx, &a)
+}
+
+func (m *managedServerResourceModel) refresh(ctx context.Context, a *guildAttributes) error {
 	m.ID = m.ServerID
 	m.Name = types.StringValue(a.Name)
 	m.Description = keepClearedText(m.Description, a.Description)

@@ -107,7 +107,6 @@ func (r *categoryChannelResource) Create(ctx context.Context, req resource.Creat
 	}
 
 	body := r.body(&plan)
-	setChannelFlags(ctx, r.client, "", req.Config, body, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
 		return
 	}
@@ -153,13 +152,16 @@ func (r *categoryChannelResource) Update(ctx context.Context, req resource.Updat
 	}
 
 	body := r.body(&plan)
-	prepareChannelUpdate(ctx, r.client, req, plan.ID.ValueString(), body, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
+	current := prepareChannelOverwrites(ctx, r.client, req, resp, body, plan.Permissions)
+	prepareChannelUpdate(ctx, r.client, req, plan.ID.ValueString(), body, current, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.client.Write(ctx, "PATCH", channelPath(plan.ID.ValueString()), body, nil); err != nil {
-		resp.Diagnostics.AddError("Unable to update Discord category channel", err.Error())
-		return
+	if len(body) != 0 {
+		if err := r.client.Write(ctx, "PATCH", channelPath(plan.ID.ValueString()), body, nil); err != nil {
+			resp.Diagnostics.AddError("Unable to update Discord category channel", err.Error())
+			return
+		}
 	}
 
 	if err := r.readInto(ctx, &plan); err != nil {
@@ -167,6 +169,7 @@ func (r *categoryChannelResource) Update(ctx context.Context, req resource.Updat
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	keepPlannedPosition(ctx, req, resp)
 }
 
 func (r *categoryChannelResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

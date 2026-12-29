@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"reflect"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
@@ -159,8 +158,8 @@ func (m messageFields) mentions(ctx context.Context) (map[string]any, error) {
 	return policy, nil
 }
 
-// Build the payload from configuration. Optional+Computed state can contain
-// values that belong to Discord and must not be replayed on an unrelated edit.
+// Creation uses configuration. Edits use the final plan and the verified
+// current values so an unrelated change never replays optional content.
 func (m messageFields) payload(ctx context.Context, prior *messageFields, live *messageWire) (map[string]any, []client.FilePart, error) {
 	create := prior == nil
 	body, err := m.richContent(ctx)
@@ -175,16 +174,8 @@ func (m messageFields) payload(ctx context.Context, prior *messageFields, live *
 		if m.Content.Equal(prior.Content) {
 			delete(body, "content")
 		}
-		if known(m.Embeds) {
-			// Compare API payloads so optional nested defaults do not trigger a
-			// starter-message edit on a thread-only change.
-			before, e := prior.richContent(ctx)
-			if e != nil {
-				return nil, nil, e
-			}
-			if reflect.DeepEqual(body["embeds"], before["embeds"]) {
-				delete(body, "embeds")
-			}
+		if m.Embeds.Equal(prior.Embeds) {
+			delete(body, "embeds")
 		}
 	}
 	if known(m.ComponentsJSON) && (create || !m.ComponentsJSON.Equal(prior.ComponentsJSON)) {

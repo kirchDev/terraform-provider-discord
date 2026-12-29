@@ -69,6 +69,8 @@ type inviteDetails struct {
 	TargetType          types.Int64  `tfsdk:"target_type"`
 	TargetUserID        types.String `tfsdk:"target_user_id"`
 	TargetApplicationID types.String `tfsdk:"target_application_id"`
+	TargetChannelID     types.String `tfsdk:"target_channel_id"`
+	TargetMessageID     types.String `tfsdk:"target_message_id"`
 	Flags               types.Int64  `tfsdk:"flags"`
 	RoleIDs             types.Set    `tfsdk:"role_ids"`
 	Uses                types.Int64  `tfsdk:"uses"`
@@ -90,6 +92,8 @@ func inviteAttributes() map[string]schema.Attribute {
 		"target_type":           schema.Int64Attribute{MarkdownDescription: "Invite target, if present. 1 is a stream, 2 is an embedded application and 3 is a role subscription purchase.", Computed: true},
 		"target_user_id":        schema.StringAttribute{MarkdownDescription: "Snowflake ID of the user streaming in the voice channel.", Computed: true},
 		"target_application_id": schema.StringAttribute{MarkdownDescription: "Snowflake ID of the embedded application to open.", Computed: true},
+		"target_channel_id":     lookupString("Target channel ID reported on a guild invite. Separate from `channel_id`. This [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) field is null when absent."),
+		"target_message_id":     lookupString("Target message ID reported on a guild invite. This [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) field is null when absent."),
 		"flags":                 schema.Int64Attribute{MarkdownDescription: "Guild invite flags. Bit 0 marks a guest invite for a voice channel.", Computed: true},
 		"role_ids": schema.SetAttribute{
 			MarkdownDescription: "Snowflake IDs of roles granted on join. Empty when Discord returns no roles.",
@@ -105,7 +109,15 @@ func inviteAttributes() map[string]schema.Attribute {
 	}
 }
 
-func (inv inviteWire) details(ctx context.Context) (inviteDetails, error) {
+// Keep preview-only fields out of invite creation and metadata refresh.
+// A type change here must not hide an otherwise valid invite code.
+type inviteLookup struct {
+	inviteWire
+	TargetChannelID *string `json:"target_channel_id"`
+	TargetMessageID *string `json:"target_message_id"`
+}
+
+func (inv inviteLookup) details(ctx context.Context) (inviteDetails, error) {
 	roles, err := inv.roleIDs(ctx)
 	if err != nil {
 		return inviteDetails{}, err
@@ -120,6 +132,8 @@ func (inv inviteWire) details(ctx context.Context) (inviteDetails, error) {
 		TargetType:          types.Int64PointerValue(inv.TargetType),
 		TargetUserID:        inv.TargetUser.id(),
 		TargetApplicationID: inv.TargetApplication.id(),
+		TargetChannelID:     types.StringPointerValue(inv.TargetChannelID),
+		TargetMessageID:     types.StringPointerValue(inv.TargetMessageID),
 		Flags:               types.Int64PointerValue(inv.Flags),
 		RoleIDs:             roles,
 		Uses:                types.Int64PointerValue(inv.Uses),
@@ -160,7 +174,7 @@ func (d *invitesDataSource) Read(ctx context.Context, req datasource.ReadRequest
 		return
 	}
 
-	var invites []*inviteWire
+	var invites []*inviteLookup
 	if err := d.client.Get(ctx, d.collection+id.ValueString()+"/invites", &invites); err != nil {
 		resp.Diagnostics.AddError("Unable to list Discord invites", err.Error())
 		return

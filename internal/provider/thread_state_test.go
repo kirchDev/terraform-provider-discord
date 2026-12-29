@@ -132,6 +132,44 @@ func TestThreadImportGuards(t *testing.T) {
 	}
 }
 
+func TestThreadImportParentType(t *testing.T) {
+	for _, tc := range []struct{ name, kind, problem string }{
+		{"text", `,"type":0`, ""},
+		{"missing", "", "missing or invalid parent channel type"},
+		{"null", `,"type":null`, "missing or invalid parent channel type"},
+		{"negative", `,"type":-2`, "missing or invalid parent channel type"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewThreadResource()
+			mockResource(t, r, func(w http.ResponseWriter, q *http.Request) {
+				switch q.Method + " " + q.URL.RequestURI() {
+				case "GET /channels/9":
+					fmt.Fprint(w, `{"id":"9","type":11,"parent_id":"3","guild_id":"7","name":"topic","owner_id":"8","flags":0,"message_count":1,"member_count":1,"total_message_sent":1,
+						"thread_metadata":{"archived":false,"locked":false,"auto_archive_duration":1440,"archive_timestamp":"2026-01-01T00:00:00Z"}}`)
+				case "GET /channels/3":
+					fmt.Fprintf(w, `{"id":"3","guild_id":"7","name":"private-parent","position":0,"flags":0%s}`, tc.kind)
+				default:
+					t.Errorf("unexpected request %s %s", q.Method, q.URL)
+				}
+			})
+			state := resourceState(t, r, `{"id":"9"}`)
+			resp := fwresource.ReadResponse{State: state}
+			r.Read(t.Context(), fwresource.ReadRequest{State: state}, &resp)
+			if tc.problem != "" {
+				text := fmt.Sprint(resp.Diagnostics.Errors())
+				if !strings.Contains(text, tc.problem) || strings.Contains(text, "private-parent") || !resp.State.Raw.Equal(state.Raw) {
+					t.Fatalf("import changed state=%v, diagnostics=%v", !resp.State.Raw.Equal(state.Raw), resp.Diagnostics)
+				}
+				return
+			}
+			var m threadResourceModel
+			if resp.Diagnostics.HasError() || resp.State.Get(t.Context(), &m).HasError() || m.ChannelID.ValueString() != "3" || m.Type.ValueInt64() != 11 {
+				t.Fatalf("could not import a public thread under a text channel: %v", resp.Diagnostics)
+			}
+		})
+	}
+}
+
 func TestAccThreadImportRoundTrip(t *testing.T) {
 	for _, kind := range []int{10, 11, 12} {
 		t.Run(fmt.Sprint(kind), func(t *testing.T) {

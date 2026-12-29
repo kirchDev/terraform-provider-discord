@@ -82,7 +82,7 @@ func (d *inviteDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 		query.Set("guild_scheduled_event_id", id)
 	}
 	code := data.Code.ValueString()
-	var inv inviteWire
+	var inv inviteLookup
 	if err := d.client.Get(ctx, invitePath(code)+"?"+query.Encode(), &inv); err != nil {
 		resp.Diagnostics.AddError("Unable to read Discord invite", err.Error())
 		return

@@ -44,6 +44,11 @@ resource "discord_application" "this" {
   }
 }
 
+# The interaction filter belongs to the application. 0 inherits the guild setting.
+output "interaction_filter" {
+  value = discord_application.this.explicit_content_filter
+}
+
 output "application_id" {
   value = discord_application.this.id
 }
@@ -79,11 +84,14 @@ output "application_id" {
 - `bot_public` (Boolean) Whether users other than the owner can add the bot to guilds.
 - `bot_require_code_grant` (Boolean) Whether adding the bot requires a full OAuth2 authorization code grant.
 - `cover_image_hash` (String) Hash of the default rich presence invite cover image.
+- `eligible_oauth2_scopes` (Set of String) OAuth2 scopes the application is eligible to request, as reported by the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions). Eligibility does not grant authorization. Null if unavailable. An empty set means Discord returned no scopes.
+- `explicit_content_filter` (Number) Application setting for interactions, reported by the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) only. `0` inherits the guild filter and `1` always scans interactions. Null if unavailable.
 - `flags` (Number) Legacy numeric application flags (bits 0–30). Use `flags_new` for the full set.
 - `flags_new` (String) Full application flags as a decimal string, including bits above 30.
 - `guild_id` (String) Snowflake ID of the associated guild, if any.
 - `icon_hash` (String) Current application icon hash.
 - `id` (String) Snowflake ID of the current application.
+- `max_participants` (Number) Raw [Activity](https://docs.discord.com/developers/activities/development-guides/assets-and-metadata) participant limit from the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions). Preserves `-1` as returned. Null if unavailable.
 - `name` (String) Application name.
 - `owner_id` (String) Snowflake ID of the application owner.
 - `primary_sku_id` (String) Snowflake ID of the game's primary SKU, if present.

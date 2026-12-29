@@ -2,11 +2,13 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/kirchDev/terraform-provider-discord/internal/client"
@@ -31,15 +33,16 @@ type threadMembership struct {
 // Read-only channel properties. Leave fields absent for unrelated channel kinds.
 type channelDetails struct {
 	channelAttributes
-	LastMessageID    *string           `json:"last_message_id"`
-	LastPinTimestamp *string           `json:"last_pin_timestamp"`
-	OwnerID          *string           `json:"owner_id"`
-	MessageCount     *int64            `json:"message_count"`
-	MemberCount      *int64            `json:"member_count"`
-	TotalMessageSent *int64            `json:"total_message_sent"`
-	ThreadMetadata   *threadMetadata   `json:"thread_metadata"`
-	Member           *threadMembership `json:"member"`
-	AppliedTags      []string          `json:"applied_tags"`
+	DefaultTagSetting json.RawMessage   `json:"default_tag_setting"`
+	LastMessageID     *string           `json:"last_message_id"`
+	LastPinTimestamp  *string           `json:"last_pin_timestamp"`
+	OwnerID           *string           `json:"owner_id"`
+	MessageCount      *int64            `json:"message_count"`
+	MemberCount       *int64            `json:"member_count"`
+	TotalMessageSent  *int64            `json:"total_message_sent"`
+	ThreadMetadata    *threadMetadata   `json:"thread_metadata"`
+	Member            *threadMembership `json:"member"`
+	AppliedTags       []string          `json:"applied_tags"`
 }
 
 func tagColumns() map[string]schema.Attribute {
@@ -49,8 +52,17 @@ func tagColumns() map[string]schema.Attribute {
 	}
 }
 
-func channelColumns() map[string]schema.Attribute {
-	return map[string]schema.Attribute{
+// Direct channel and guild inventory lookups can include parent channels.
+// Thread-only endpoints never return a parent channel's tag search default.
+type channelView int
+
+const (
+	threadView channelView = iota
+	channelViewWithParents
+)
+
+func (view channelView) columns() map[string]schema.Attribute {
+	columns := map[string]schema.Attribute{
 		"id": lookupString("Channel or thread ID."), "server_id": lookupString("Guild ID."),
 		"name": lookupString("Channel name."), "topic": lookupString("Channel topic or post guidelines."),
 		"type": lookupInt("[Channel type](https://docs.discord.com/developers/resources/channel#channel-object-channel-types)."),
@@ -81,9 +93,13 @@ func channelColumns() map[string]schema.Attribute {
 		"bot_join_timestamp":    lookupString("When the bot last joined the thread, if membership is returned."),
 		"bot_member_flags":      lookupInt("Bot thread membership flags, if returned."),
 	}
+	if view == channelViewWithParents {
+		columns["default_tag_setting"] = lookupString("Post tag matching mode reported by Discord, usually `match_all` or `match_some`. This [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) field is null when absent. An invalid response returns null with a warning for the affected channel.")
+	}
+	return columns
 }
 
-func (a *channelDetails) fields() (lookupFields, error) {
+func (a *channelDetails) fields(view channelView, diags *diag.Diagnostics) (lookupFields, error) {
 	if !validSnowflake(a.ID) {
 		return nil, fmt.Errorf("missing or invalid channel ID")
 	}
@@ -112,6 +128,17 @@ func (a *channelDetails) fields() (lookupFields, error) {
 		"message_count": types.Int64PointerValue(a.MessageCount), "member_count": types.Int64PointerValue(a.MemberCount), "total_message_sent": types.Int64PointerValue(a.TotalMessageSent),
 		"archived": types.BoolNull(), "locked": types.BoolNull(), "invitable": types.BoolNull(), "archive_timestamp": types.StringNull(), "create_timestamp": types.StringNull(), "auto_archive_duration": types.Int64Null(),
 		"bot_join_timestamp": types.StringNull(), "bot_member_flags": types.Int64Null(),
+	}
+	if view == channelViewWithParents {
+		mode, err := decodeTagSetting(a.DefaultTagSetting)
+		// Preserve new modes on post channels. For other types, only
+		// expose a known mode actually present in the response.
+		post := a.Type == channelTypeForum || a.Type == channelTypeMedia
+		if err != nil || !post && known(mode) && !validTagSetting(mode.ValueString()) {
+			diags.AddWarning("Invalid default_tag_setting", fmt.Sprintf("Discord returned an unexpected tag setting for channel %s. Reporting null for that field. Verify the setting in Discord before using it.", a.ID))
+			mode = types.StringNull()
+		}
+		v["default_tag_setting"] = mode
 	}
 	switch a.Type {
 	case channelTypeVoice, channelTypeStage:
@@ -149,21 +176,26 @@ func (a *channelDetails) fields() (lookupFields, error) {
 }
 
 func NewChannelDataSource() datasource.DataSource {
-	attrs := channelColumns()
+	attrs := channelViewWithParents.columns()
 	attrs["channel_id"] = lookupID("channel or thread")
 	attrs["category"] = lookupString("Parent ID, retained for compatibility. For threads, this is the parent channel ID.")
 	return &lookupDataSource{
 		name: "channel", description: "Reads a [channel or thread](https://docs.discord.com/developers/resources/channel#get-channel) visible to the bot. Requires `VIEW_CHANNEL` for guild channels.",
 		attributes: attrs,
-		read: func(ctx context.Context, c *client.Client, v lookupFields) error {
+		readWithDiagnostics: func(ctx context.Context, c *client.Client, v lookupFields, diags *diag.Diagnostics) error {
 			var a channelDetails
+			// A missing or null type must not become GUILD_TEXT (type 0).
+			a.Type = -1
 			if err := c.Get(ctx, channelPath(v.text("channel_id")), &a); err != nil {
 				return err
 			}
 			if a.ID != v.text("channel_id") {
 				return fmt.Errorf("received a different channel ID from Discord")
 			}
-			fields, err := a.fields()
+			if a.Type < 0 {
+				return fmt.Errorf("missing or invalid channel type in Discord response")
+			}
+			fields, err := a.fields(channelViewWithParents, diags)
 			if err != nil {
 				return err
 			}

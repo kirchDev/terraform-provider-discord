@@ -44,6 +44,27 @@ func TestChannelLookups(t *testing.T) {
 	readDataSource(t, NewChannelsDataSource(), `{"server_id":"7"}`, lookupResponse(t, "/guilds/7/channels", "null"), "expected a list")
 }
 
+func TestChannelLookupType(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, problem string
+		want                int64
+	}{
+		{"text", `,"type":0`, "", 0},
+		{"unknown", `,"type":99`, "", 99},
+		{"missing", "", "missing or invalid channel type", 0},
+		{"null", `,"type":null`, "missing or invalid channel type", 0},
+		{"negative", `,"type":-2`, "missing or invalid channel type", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := `{"id":"7","guild_id":"3","name":"general","position":0,"flags":0` + tc.kind + "}"
+			data := readDataSource(t, NewChannelDataSource(), `{"channel_id":"7"}`, lookupResponse(t, "/channels/7", reply), tc.problem)
+			if tc.problem == "" && !data["type"].Equal(types.Int64Value(tc.want)) {
+				t.Fatalf("got channel type %v, want %d", data["type"], tc.want)
+			}
+		})
+	}
+}
+
 func TestActiveThreads(t *testing.T) {
 	const response = `{"threads":[{"id":"9","parent_id":"3","owner_id":"42","flags":2,"type":11,"guild_id":"1",
  "applied_tags":["6"],"message_count":3,"total_message_sent":5,"member_count":50,

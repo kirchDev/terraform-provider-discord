@@ -26,6 +26,11 @@ resource "discord_application" "this" {
   }
 }
 
+# The interaction filter belongs to the application. 0 inherits the guild setting.
+output "interaction_filter" {
+  value = discord_application.this.explicit_content_filter
+}
+
 output "application_id" {
   value = discord_application.this.id
 }

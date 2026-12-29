@@ -75,12 +75,15 @@ func (m lobbyMemberModel) route() string {
 	return "/lobbies/" + m.LobbyID.ValueString() + "/members/" + m.UserID.ValueString()
 }
 
-func (r *lobbyMemberResource) put(ctx context.Context, m *lobbyMemberModel) error {
+func (r *lobbyMemberResource) put(ctx context.Context, m, prior *lobbyMemberModel) error {
 	l, err := readLobby(ctx, r.client, m.LobbyID.ValueString(), m.ApplicationID)
 	if err != nil {
 		return err
 	}
 	old := l.member(m.UserID.ValueString())
+	if prior != nil && old == nil {
+		return fmt.Errorf("cannot confirm the existing lobby membership. Refresh and verify access before applying a new plan")
+	}
 	body, err := lobbyMetadataBody(ctx, m.Metadata)
 	if err != nil {
 		return err
@@ -92,6 +95,16 @@ func (r *lobbyMemberResource) put(ctx context.Context, m *lobbyMemberModel) erro
 	if old != nil {
 		liveMetadata := lobbyMetadataValue(old.Metadata)
 		liveName := keepClearedText(m.Name, old.Name)
+		if prior != nil {
+			// A PUT can replace the whole map. Keep unmanaged values from
+			// this GET, but never overwrite drift that conflicts with the plan.
+			if known(m.Metadata) && !m.Metadata.Equal(liveMetadata) && !prior.Metadata.Equal(liveMetadata) {
+				return fmt.Errorf("lobby member metadata changed since planning. Refresh and review a new plan")
+			}
+			if known(m.Name) && !m.Name.Equal(liveName) && !prior.Name.Equal(keepClearedText(prior.Name, old.Name)) {
+				return fmt.Errorf("lobby member display name changed since planning. Refresh and review a new plan")
+			}
+		}
 		if !known(expectedMetadata) {
 			expectedMetadata = liveMetadata
 		}
@@ -144,7 +157,7 @@ func (r *lobbyMemberResource) Create(ctx context.Context, req resource.CreateReq
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.put(ctx, &m); err != nil {
+	if err := r.put(ctx, &m, nil); err != nil {
 		if known(m.ID) {
 			// A confirmed PUT can succeed even when Discord returns unexpected
 			// attributes. Keep its identity so it can be inspected and managed.
@@ -181,13 +194,22 @@ func (r *lobbyMemberResource) Read(ctx context.Context, req resource.ReadRequest
 }
 
 func (r *lobbyMemberResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var m lobbyMemberModel
-	resp.Diagnostics.Append(req.Config.Get(ctx, &m)...)
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("application_id"), &m.ApplicationID)...)
+	var m, prior lobbyMemberModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	checkLobbyMetadata(&resp.Diagnostics, m.Metadata)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.put(ctx, &m); err != nil {
+	if !validSnowflakes(prior.ApplicationID.ValueString(), prior.LobbyID.ValueString(), prior.UserID.ValueString()) ||
+		prior.ID.ValueString() != prior.LobbyID.ValueString()+"/"+prior.UserID.ValueString() ||
+		!m.LobbyID.Equal(prior.LobbyID) || !m.UserID.Equal(prior.UserID) ||
+		known(m.ID) && !m.ID.Equal(prior.ID) || known(m.ApplicationID) && !m.ApplicationID.Equal(prior.ApplicationID) {
+		resp.Diagnostics.AddError("Unexpected lobby membership", "The plan and state must identify the same application, lobby and user.")
+		return
+	}
+	m.ApplicationID = prior.ApplicationID
+	if err := r.put(ctx, &m, &prior); err != nil {
 		resp.Diagnostics.AddError("Unable to update Discord lobby member", err.Error())
 		return
 	}

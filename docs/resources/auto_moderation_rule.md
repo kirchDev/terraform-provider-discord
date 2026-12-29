@@ -79,7 +79,7 @@ resource "discord_auto_moderation_rule" "profile" {
 - `exempt_channels` (Set of String) Channel ids exempt from the rule.
 - `exempt_roles` (Set of String) Role ids exempt from the rule.
 - `keyword_filter` (Set of String) Up to 1,000 keywords for keyword or member profile rules, each up to 60 characters.
-- `mention_raid_protection_enabled` (Boolean) Whether to automatically detect and block mention raids (trigger type `5`, mention spam). Because Discord replaces `trigger_metadata` wholesale on every update, this provider always re-sends the managed value so the setting is never silently cleared.
+- `mention_raid_protection_enabled` (Boolean) Whether to automatically detect and block mention raids (trigger type `5`, mention spam). Changing either mention setting sends both known values together. Other edits omit `trigger_metadata`.
 - `mention_total_limit` (Number) Maximum unique mentions per message (0–50, mention spam only).
 - `presets` (Set of Number) Keyword preset ids (`1` profanity, `2` sexual content, `3` slurs).
 - `regex_patterns` (Set of String) Up to 10 Rust regular expressions for keyword or member profile rules, each up to 260 characters.

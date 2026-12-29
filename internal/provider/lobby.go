@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -24,7 +25,8 @@ type lobbyWire struct {
 	Linked        *struct {
 		ID string `json:"id"`
 	} `json:"linked_channel"`
-	Flags *int64 `json:"flags"`
+	Flags       *int64          `json:"flags"`
+	OverrideURL json.RawMessage `json:"override_event_webhooks_url"`
 }
 
 type lobbyMemberWire struct {
@@ -54,6 +56,9 @@ func (l lobbyWire) valid(id, app string) error {
 	if !validSnowflake(l.ID) || (id != "" && id != l.ID) || l.ApplicationID != app {
 		return fmt.Errorf("lobby ID or application does not match the requested lobby")
 	}
+	if l.Linked != nil && !validSnowflake(l.Linked.ID) {
+		return fmt.Errorf("missing or invalid linked channel ID")
+	}
 	if l.Members == nil {
 		return fmt.Errorf("missing lobby members")
 	}
@@ -72,14 +77,39 @@ func lobbyMissing(err error) bool {
 	return errors.As(err, &api) && api.StatusCode == http.StatusNotFound && api.Code == 10031
 }
 
+// A failed bot lookup is never evidence that a lobby expired. Only a
+// validated pair of application IDs can safely be included in a diagnostic.
+func lobbyApplicationID(ctx context.Context, c *client.Client, expected types.String) (string, error) {
+	const failure = "cannot verify the bot application at /applications/@me"
+	const advice = ". Check bot credentials and application access"
+	var app applicationIDWire
+	if err := c.Get(ctx, "/applications/@me", &app); err != nil {
+		// Do not wrap the API error. A 404 here is unrelated to the
+		// lifetime of the lobby and the body may contain private data.
+		var api *client.APIError
+		if errors.As(err, &api) {
+			status := fmt.Sprintf(": status %d", api.StatusCode)
+			if api.Code != 0 {
+				status += fmt.Sprintf(" (code %d)", api.Code)
+			}
+			return "", errors.New(failure + status + advice)
+		}
+		return "", errors.New(failure + advice)
+	}
+	if !validSnowflake(app.ID) || known(expected) && !validSnowflake(expected.ValueString()) {
+		return "", errors.New(failure + advice)
+	}
+	return app.ID, checkApplicationIdentity("application", expected, app.ID)
+}
+
 func readLobby(ctx context.Context, c *client.Client, id string, expectedApp types.String) (lobbyWire, error) {
 	var result lobbyWire
-	app, err := currentApplicationID(ctx, c, expectedApp)
+	app, err := lobbyApplicationID(ctx, c, expectedApp)
 	if err != nil {
 		return result, err
 	}
 	if err = c.Get(ctx, "/lobbies/"+id, &result); err != nil {
-		return result, err
+		return result, lobbyRequestError(err)
 	}
 	return result, result.valid(id, app)
 }

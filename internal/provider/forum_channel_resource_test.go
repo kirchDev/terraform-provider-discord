@@ -91,7 +91,7 @@ func TestAccForumChannelResourceTopicKeepsTagIDs(t *testing.T) {
 				Config: forumTagCfg("Share your ideas. Be kind.", mod, plugin),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(rn, "topic", "Share your ideas. Be kind."),
-					checkForumTagIDsSent(m, rn, &modID, &pluginID),
+					checkNoTagWrites(m, rn),
 					checkAttrEquals(rn, "available_tags.0.id", &modID),
 					checkAttrEquals(rn, "available_tags.1.id", &pluginID),
 				),
@@ -189,7 +189,6 @@ func TestAccForumChannelResourceImportThenAddKeys(t *testing.T) {
 	m.seedForumChannel(channelID, "999", "ideas", [2]string{modID, "Mod"}, [2]string{pluginID, "Plugin"})
 
 	cfg := forumTagCfg("", [2]string{"mod", "Mod"}, [2]string{"plugin", "Plugin"})
-	modWant, pluginWant := modID, pluginID
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
@@ -208,7 +207,7 @@ func TestAccForumChannelResourceImportThenAddKeys(t *testing.T) {
 					resource.TestCheckResourceAttr(rn, "available_tags.1.key", "plugin"),
 					resource.TestCheckResourceAttr(rn, "available_tags.0.id", modID),
 					resource.TestCheckResourceAttr(rn, "available_tags.1.id", pluginID),
-					checkForumTagIDsSent(m, rn, &modWant, &pluginWant),
+					checkNoTagWrites(m, rn),
 				),
 			},
 		},

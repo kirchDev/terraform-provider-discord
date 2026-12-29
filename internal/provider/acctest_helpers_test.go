@@ -600,8 +600,8 @@ func (m *mockDiscord) serveAutomodItem(w http.ResponseWriter, r *http.Request, _
 	}
 }
 
-// serveOnboarding reads/replaces a guild's onboarding singleton. PUT replaces the
-// whole object; the mock mirrors Discord by assigning ids to new prompts/options
+// serveOnboarding reads/replaces a guild's onboarding singleton. The mock replaces
+// the whole object on PUT, assigning ids to new prompts/options
 // and folding the flat emoji_id/emoji_name write fields into an `emoji` object.
 func (m *mockDiscord) serveOnboarding(w http.ResponseWriter, r *http.Request, guildID string) {
 	switch r.Method {
@@ -610,6 +610,9 @@ func (m *mockDiscord) serveOnboarding(w http.ResponseWriter, r *http.Request, gu
 		if !ok {
 			a = map[string]any{"enabled": false, "mode": float64(0), "default_channel_ids": []any{}, "prompts": []any{}}
 			m.onboard[guildID] = a
+		}
+		if _, ok := a["guild_id"]; !ok {
+			a["guild_id"] = guildID
 		}
 		writeJSON(w, http.StatusOK, a)
 	case http.MethodPut:

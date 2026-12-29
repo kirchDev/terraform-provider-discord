@@ -148,39 +148,45 @@ func (r *messageResource) Read(ctx context.Context, req resource.ReadRequest, re
 }
 
 func (r *messageResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan, config, prior messageResourceModel
+	var plan, prior messageResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	channel, id := prior.ChannelID.ValueString(), prior.ID.ValueString()
+	if !validSnowflake(channel) || !validSnowflake(id) || !plan.ID.Equal(prior.ID) || !plan.ChannelID.Equal(prior.ChannelID) {
+		resp.Diagnostics.AddError("Unexpected Discord message identity", "Refresh and review a plan for the original channel and message.")
+		return
+	}
 	live, err := ownMessage(ctx, r.client, channel, id)
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to verify Discord message ownership", err.Error())
 		return
 	}
-	body, files, err := config.payload(ctx, &prior.messageFields, &live)
+	if plan.IsComponentsV2.ValueBool() && !prior.IsComponentsV2.ValueBool() {
+		current := prior
+		if err := current.readPoll(ctx, live.Poll); err != nil || !current.PollExpiry.Equal(prior.PollExpiry) || !current.PollAnswerIDs.Equal(prior.PollAnswerIDs) {
+			resp.Diagnostics.AddError("Unable to verify poll before Components V2 migration", "Refresh and review the poll that would be cleared.")
+			return
+		}
+	}
+	edit, err := plan.prepareEdit(ctx, prior.messageFields, live)
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid message edit", err.Error())
 		return
 	}
-	if len(body) > 0 {
-		if live.Flags&messageVoice != 0 {
-			resp.Diagnostics.AddError("Voice messages cannot be edited", "Create a separate message or explicitly replace this one.")
-			return
-		}
-		if err := sendMessage(ctx, r.client, "PATCH", messageRoute(channel, id), body, files, nil); err != nil {
-			resp.Diagnostics.AddError("Unable to update Discord message", err.Error())
-			return
-		}
+	state := prior
+	actual, err := edit.apply(ctx, r.client, &state.messageFields)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to update Discord message", err.Error())
+	} else {
+		state.Poll, state.Voice = plan.Poll, plan.Voice
 	}
-	if err := r.readInto(ctx, &plan); err != nil {
+	if err := state.readExtras(ctx, actual); err != nil {
 		resp.Diagnostics.AddError("Unable to read message after update", err.Error())
-		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
 func (r *messageResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

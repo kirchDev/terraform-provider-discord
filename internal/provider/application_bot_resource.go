@@ -61,20 +61,20 @@ func (r *applicationBotResource) ValidateConfig(ctx context.Context, req resourc
 }
 
 func (r *applicationBotResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	r.apply(ctx, req.Config, applicationBotResourceModel{}, &resp.State, &resp.Diagnostics)
+	r.apply(ctx, req.Plan, applicationBotResourceModel{}, &resp.State, &resp.Diagnostics)
 }
 
 func (r *applicationBotResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var prior applicationBotResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if !resp.Diagnostics.HasError() {
-		r.apply(ctx, req.Config, prior, &resp.State, &resp.Diagnostics)
+		r.apply(ctx, req.Plan, prior, &resp.State, &resp.Diagnostics)
 	}
 }
 
-func (r *applicationBotResource) apply(ctx context.Context, config tfsdk.Config, prior applicationBotResourceModel, state *tfsdk.State, diags *diag.Diagnostics) {
+func (r *applicationBotResource) apply(ctx context.Context, plan tfsdk.Plan, prior applicationBotResourceModel, state *tfsdk.State, diags *diag.Diagnostics) {
 	var data applicationBotResourceModel
-	diags.Append(config.Get(ctx, &data)...)
+	diags.Append(plan.Get(ctx, &data)...)
 	if diags.HasError() {
 		return
 	}
@@ -92,6 +92,10 @@ func (r *applicationBotResource) apply(ctx context.Context, config tfsdk.Config,
 	applicationPatchString(body, "avatar", data.AvatarDataURI, prior.AvatarDataURI)
 	applicationPatchString(body, "banner", data.BannerDataURI, prior.BannerDataURI)
 	if v := data.Username; known(v) && v.ValueString() != bot.Username {
+		if v.Equal(prior.Username) {
+			diags.AddError("Discord bot username changed", "The current username differs from the unchanged username in the plan. Refresh and create a new plan before updating the bot.")
+			return
+		}
 		body["username"] = v.ValueString()
 	}
 	if len(body) > 0 {

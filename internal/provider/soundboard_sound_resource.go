@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -159,7 +160,7 @@ func (r *soundboardSoundResource) Create(ctx context.Context, req resource.Creat
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("server_id"), plan.ServerID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), plan.ID)...)
 
-	if err := r.readInto(ctx, &plan); err != nil {
+	if err := r.readInto(ctx, &plan, false); err != nil {
 		resp.Diagnostics.AddError("Unable to read soundboard sound after create", err.Error())
 		return
 	}
@@ -172,7 +173,7 @@ func (r *soundboardSoundResource) Read(ctx context.Context, req resource.ReadReq
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.readInto(ctx, &state); err != nil {
+	if err := r.readInto(ctx, &state, false); err != nil {
 		if notFound(err) {
 			resp.State.RemoveResource(ctx)
 			return
@@ -202,22 +203,60 @@ func (r *soundboardSoundResource) Update(ctx context.Context, req resource.Updat
 	if known(config.Volume) && !plan.Volume.Equal(prior.Volume) {
 		body["volume"] = plan.Volume.ValueFloat64()
 	}
-	if (known(config.EmojiID) || known(config.EmojiName)) && (!plan.EmojiID.Equal(prior.EmojiID) || !plan.EmojiName.Equal(prior.EmojiName)) {
-		body["emoji_id"] = nullableText(config.EmojiID)
-		body["emoji_name"] = nullableText(config.EmojiName)
+	confirmEmoji, err := plan.patchEmoji(prior, config, body)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to update soundboard emoji", soundEmojiConflict)
+		return
 	}
 	if len(body) > 0 {
 		if err := r.client.Write(ctx, "PATCH", r.soundsPath(&plan)+"/"+plan.ID.ValueString(), body, nil); err != nil {
 			resp.Diagnostics.AddError("Unable to update Discord soundboard sound", err.Error())
 			return
 		}
-
 	}
-	if err := r.readInto(ctx, &plan); err != nil {
+	if err := r.readInto(ctx, &plan, confirmEmoji); err != nil {
 		resp.Diagnostics.AddError("Unable to read soundboard sound after update", err.Error())
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+const soundEmojiConflict = "The planned emoji selection cannot be applied in place. Check ignore_changes for emoji_id and emoji_name. To change the emoji, manage both fields together and configure only the desired kind."
+
+func (m soundboardSoundResourceModel) emojiConflict(prior soundboardSoundResourceModel) bool {
+	if !known(m.EmojiID) || !known(m.EmojiName) {
+		return false
+	}
+	// A retained empty name represents a missing Unicode emoji. A new empty
+	// name requests removal of the custom ID as well.
+	return !m.EmojiName.Equal(prior.EmojiName) || (m.EmojiName.ValueString() != "" && !m.EmojiID.Equal(prior.EmojiID))
+}
+
+// patchEmoji treats the selectors as a pair and reports whether a GET must
+// confirm the result. Unmanaged computed values can both be unknown on a rename.
+func (m soundboardSoundResourceModel) patchEmoji(prior, config soundboardSoundResourceModel, body map[string]any) (bool, error) {
+	idChanged := !m.EmojiID.IsUnknown() && !m.EmojiID.Equal(prior.EmojiID)
+	nameChanged := !m.EmojiName.IsUnknown() && !m.EmojiName.Equal(prior.EmojiName)
+	if !idChanged && !nameChanged {
+		return false, nil
+	}
+	if m.EmojiID.IsUnknown() || m.EmojiName.IsUnknown() || m.emojiConflict(prior) {
+		return false, errors.New("planned emoji selection cannot be applied in place")
+	}
+	if m.EmojiID.Equal(prior.EmojiID) && nullableText(m.EmojiName) == nullableText(prior.EmojiName) {
+		return true, nil // Only the local empty-string marker changed.
+	}
+
+	// The raw input can veto a change, never supply its value. In particular,
+	// inheriting an ignored empty name must not authorize deleting a custom ID.
+	custom := validSnowflake(m.EmojiID.ValueString()) && m.EmojiID.Equal(config.EmojiID) && config.EmojiName.IsNull()
+	unicodeOrReset := m.EmojiID.IsNull() && known(m.EmojiName) && m.EmojiName.Equal(config.EmojiName) && config.EmojiID.IsNull()
+	if !custom && !unicodeOrReset {
+		return false, errors.New("planned emoji selection cannot be applied in place")
+	}
+	body["emoji_id"] = nullableText(m.EmojiID)
+	body["emoji_name"] = nullableText(m.EmojiName)
+	return true, nil
 }
 
 func (r *soundboardSoundResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -244,13 +283,22 @@ func (r *soundboardSoundResource) ImportState(ctx context.Context, req resource.
 
 // readInto GETs the sound by id and refreshes its fields. sound_data_uri is
 // write-only and left as-is.
-func (r *soundboardSoundResource) readInto(ctx context.Context, m *soundboardSoundResourceModel) error {
+func (r *soundboardSoundResource) readInto(ctx context.Context, m *soundboardSoundResourceModel, confirmEmoji bool) error {
 	var a soundboardSoundAttributes
+	if confirmEmoji {
+		// An omitted key leaves its invalid empty string in place. Explicit
+		// JSON null clears the pointer and confirms the absence of that kind.
+		a.EmojiID, a.EmojiName = new(string), new(string)
+	}
 	if err := r.client.Get(ctx, r.soundsPath(m)+"/"+m.ID.ValueString(), &a); err != nil {
 		return err
 	}
 	if a.ID != m.ID.ValueString() {
 		return fmt.Errorf("received a different soundboard sound ID")
+	}
+	if confirmEmoji && ((a.GuildID != nil && *a.GuildID != m.ServerID.ValueString()) ||
+		!soundEmojiMatches(m.EmojiID, a.EmojiID) || !soundEmojiMatches(m.EmojiName, a.EmojiName)) {
+		return fmt.Errorf("could not confirm the planned emoji selection for this sound. Refresh and check the sound before retrying")
 	}
 	m.CreatorID = types.StringPointerValue(a.User.ID)
 	m.Name = types.StringValue(a.Name)
@@ -259,4 +307,11 @@ func (r *soundboardSoundResource) readInto(ctx context.Context, m *soundboardSou
 	m.EmojiName = keepClearedText(m.EmojiName, a.EmojiName)
 	m.Available = types.BoolValue(a.Available)
 	return nil
+}
+
+func soundEmojiMatches(planned types.String, actual *string) bool {
+	if actual == nil {
+		return planned.IsNull() || planned.Equal(types.StringValue(""))
+	}
+	return *actual != "" && *actual == planned.ValueString()
 }

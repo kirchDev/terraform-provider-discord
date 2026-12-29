@@ -78,10 +78,14 @@ func (m *guildBotProfileModel) refresh(member memberAttributes) error {
 	return nil
 }
 
-func (r *guildBotProfileResource) apply(ctx context.Context, config tfsdk.Config, prior guildBotProfileModel, state *tfsdk.State, diags *diag.Diagnostics) {
+func (r *guildBotProfileResource) apply(ctx context.Context, plan tfsdk.Plan, prior guildBotProfileModel, state *tfsdk.State, diags *diag.Diagnostics) {
 	var m guildBotProfileModel
-	diags.Append(config.Get(ctx, &m)...)
+	diags.Append(plan.Get(ctx, &m)...)
 	if diags.HasError() {
+		return
+	}
+	if known(prior.ServerID) && !m.ServerID.Equal(prior.ServerID) {
+		diags.AddError("Unexpected Discord guild bot profile", "Changing the guild requires replacing the profile binding. Create a new plan.")
 		return
 	}
 	if err := r.identify(ctx, &m, prior.UserID); err != nil {
@@ -110,7 +114,7 @@ func (r *guildBotProfileResource) apply(ctx context.Context, config tfsdk.Config
 }
 
 func (r *guildBotProfileResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	r.apply(ctx, req.Config, guildBotProfileModel{}, &resp.State, &resp.Diagnostics)
+	r.apply(ctx, req.Plan, guildBotProfileModel{}, &resp.State, &resp.Diagnostics)
 }
 
 func (r *guildBotProfileResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -143,7 +147,7 @@ func (r *guildBotProfileResource) Update(ctx context.Context, req resource.Updat
 	var prior guildBotProfileModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if !resp.Diagnostics.HasError() {
-		r.apply(ctx, req.Config, prior, &resp.State, &resp.Diagnostics)
+		r.apply(ctx, req.Plan, prior, &resp.State, &resp.Diagnostics)
 	}
 }
 
