@@ -1,5 +1,17 @@
 # Changelog
 
+# 0.12.0 (2026-12-29)
+
+## ⚠ BREAKING CHANGES
+
+- **provider:** extend Discord API v10 coverage (#103, [7555189](https://github.com/kirchdev/terraform-provider-discord/commit/7555189b4d3375c9c5aaa7296c4601cefc4ab587)) [#123](https://github.com/kirchdev/terraform-provider-discord/issues/123)
+- **provider:** keep updates within the reviewed plan (#104, [911adb0](https://github.com/kirchdev/terraform-provider-discord/commit/911adb0b11cc36fb499cc24df1c801e0a6d6ca3a))
+
+## Bug Fixes
+
+- merge dev into main (#93, [2a570e7](https://github.com/kirchdev/terraform-provider-discord/commit/2a570e7712aaec27bbf397ac93c54282130f1b84))
+- **deps:** refresh provider build dependencies and CI (#101, [bd542fe](https://github.com/kirchdev/terraform-provider-discord/commit/bd542fe1b5775bd097f57f4a747567250c9a30cf)) [#123](https://github.com/kirchdev/terraform-provider-discord/issues/123)
+
 ## [0.11.0](https://github.com/kirchDev/terraform-provider-discord/compare/v0.10.3...v0.11.0) (2026-11-02)
 
 
