@@ -45,7 +45,9 @@ make build     # builds the provider binary
 | `pnpm check`                  | Runs `lint` and `format`.                 |
 | `pnpm check:fix`              | Auto-fix lint + format issues.            |
 
-The same commands run in CI — keep them green before you push.
+The Go unit tests run without a Terraform CLI. For `make testacc`, the mock harness looks for `tofu` and then `terraform` on `PATH`. Set `TF_ACC_TERRAFORM_PATH` to select a specific binary. The tests use local HTTP servers and synthetic credentials.
+
+After editing a schema description or example, run `make docs` with `jq` and either CLI installed. The generator builds the local provider. Set `TFPLUGINDOCS_VERSION` to reproduce a particular version of the documentation tool.
 
 ## Branching & PRs
 

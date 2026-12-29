@@ -53,8 +53,9 @@ DISCORD_TOKEN=dummy TF_CLI_CONFIG_FILE="$WORK/dev.tfrc" \
   "$TF_BIN" -chdir="$WORK" providers schema -json > "$WORK/schema.json"
 
 echo "==> normalizing provider address for tfplugindocs"
-jq --arg from "$LOCAL_FQN" --arg to "$CANON_FQN" \
-  '{format_version: .format_version, provider_schemas: {($to): .provider_schemas[$from]}}' \
+jq -e --arg tofu "$LOCAL_FQN" --arg terraform "registry.terraform.io/${LOCAL_ADDR}" --arg to "$CANON_FQN" \
+  '(.provider_schemas[$tofu] // .provider_schemas[$terraform] // error("missing local Discord provider schema")) as $schema
+   | {format_version: .format_version, provider_schemas: {($to): $schema}}' \
   "$WORK/schema.json" > "$WORK/schema-canon.json"
 
 echo "==> rendering docs/ with tfplugindocs"
