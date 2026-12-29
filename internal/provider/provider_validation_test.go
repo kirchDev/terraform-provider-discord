@@ -65,3 +65,16 @@ func TestUnknownProviderSettingsDoNotFallBack(t *testing.T) {
 		}
 	}
 }
+
+func TestEmojiUploadMediaTypes(t *testing.T) {
+	for _, media := range []string{"image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"} {
+		upload := fmt.Sprintf(`"name":"wave","image_data_uri":"data:%s;base64,QQ=="}`, media)
+		assertResourceValidation(t, "emoji", `{"server_id":"3",`+upload, "")
+		assertResourceValidation(t, "application_emoji", `{"application_id":"30",`+upload, "")
+	}
+	for _, bad := range []string{"data:image/png;notbase64,QQ==", "data:image/png;base64;text,QQ==", "data:image/png\r\nextra;base64,QQ==", "data:;base64,QQ=="} {
+		if _, _, err := decodeDataURI(bad); err == nil {
+			t.Errorf("accepted malformed data URI %q", bad)
+		}
+	}
+}

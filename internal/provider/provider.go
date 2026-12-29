@@ -212,6 +212,7 @@ func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resourc
 		NewApplicationBotResource,
 		NewApplicationCommandResource,
 		NewApplicationEmojiResource,
+		NewApplicationRoleConnectionMetadataResource,
 	}
 }
 
@@ -296,6 +297,9 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewApplicationCommandDataSource,
 		NewApplicationCommandsDataSource,
 		NewApplicationCommandPermissionsDataSource,
+		NewApplicationEmojiDataSource,
+		NewApplicationEmojisDataSource,
+		NewApplicationRoleConnectionMetadataDataSource,
 		NewGatewayDataSource,
 
 		// Local helpers
