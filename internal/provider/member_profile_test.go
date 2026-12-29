@@ -18,7 +18,7 @@ func TestGuildBotProfileIdentity(t *testing.T) {
 	prior := resourceState(t, r, `{"server_id":"3","user_id":"6"}`)
 	cfg := resourceState(t, r, `{"server_id":"3","bio":"new"}`)
 	resp := fwresource.UpdateResponse{State: prior}
-	r.Update(t.Context(), fwresource.UpdateRequest{State: prior, Config: tfsdk.Config(cfg)}, &resp)
+	r.Update(t.Context(), fwresource.UpdateRequest{State: prior, Config: tfsdk.Config(cfg), Plan: tfsdk.Plan(cfg)}, &resp)
 	if !resp.Diagnostics.HasError() || !resp.State.Raw.Equal(prior.Raw) || !strings.Contains(fmt.Sprint(resp.Diagnostics.Errors()), "configured bot token") {
 		t.Fatalf("expected identity error: %v", resp.Diagnostics)
 	}

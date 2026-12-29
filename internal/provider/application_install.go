@@ -86,7 +86,7 @@ func applicationIntegrationMap(ctx context.Context, config map[string]applicatio
 	return result
 }
 
-func applicationInstallBody(ctx context.Context, p path.Path, value types.Object, diags *diag.Diagnostics) *applicationInstallParamsWire {
+func applicationInstallBody(ctx context.Context, p path.Path, value types.Object, applying bool, diags *diag.Diagnostics) *applicationInstallParamsWire {
 	if !known(value) {
 		return nil
 	}
@@ -94,6 +94,10 @@ func applicationInstallBody(ctx context.Context, p path.Path, value types.Object
 	d := value.As(ctx, &params, basetypes.ObjectAsOptions{})
 	diags.Append(d...)
 	if d.HasError() {
+		return nil
+	}
+	if applying && (!known(params.Permissions) || !known(params.Scopes)) {
+		diags.AddAttributeError(p, "Incomplete installation settings", "Resolve the permissions and scopes before updating the application.")
 		return nil
 	}
 	if v := params.Permissions; known(v) {
@@ -107,6 +111,9 @@ func applicationInstallBody(ctx context.Context, p path.Path, value types.Object
 	scopes := []string{}
 	for _, element := range params.Scopes.Elements() {
 		if element.IsUnknown() {
+			if applying {
+				diags.AddAttributeError(p.AtName("scopes"), "Incomplete installation scopes", "Resolve every scope before updating the application.")
+			}
 			continue
 		}
 		scope := element.(types.String).ValueString()
@@ -119,7 +126,7 @@ func applicationInstallBody(ctx context.Context, p path.Path, value types.Object
 	return &applicationInstallParamsWire{Scopes: scopes, Permissions: params.Permissions.ValueString()}
 }
 
-func applicationIntegrationBody(ctx context.Context, value types.Map, diags *diag.Diagnostics) map[string]applicationIntegrationWire {
+func applicationIntegrationBody(ctx context.Context, value types.Map, applying bool, diags *diag.Diagnostics) map[string]applicationIntegrationWire {
 	root := path.Root("integration_types_config")
 	if len(value.Elements()) == 0 {
 		diags.AddAttributeError(root, "Missing installation context", "Supply at least one installation context or omit integration_types_config.")
@@ -132,6 +139,9 @@ func applicationIntegrationBody(ctx context.Context, value types.Map, diags *dia
 			continue
 		}
 		if element.IsUnknown() {
+			if applying {
+				diags.AddAttributeError(p, "Incomplete installation configuration", "Resolve every context before updating the application.")
+			}
 			continue
 		}
 		if element.IsNull() {
@@ -144,15 +154,16 @@ func applicationIntegrationBody(ctx context.Context, value types.Map, diags *dia
 		if d.HasError() {
 			continue
 		}
-		params := applicationInstallBody(ctx, p.AtName("oauth2_install_params"), config.OAuth2InstallParams, diags)
+		params := applicationInstallBody(ctx, p.AtName("oauth2_install_params"), config.OAuth2InstallParams, applying, diags)
 		result[key] = applicationIntegrationWire{OAuth2InstallParams: params}
 	}
 	return result
 }
 
 // An empty context object accepts the service's current install settings.
-// Never suppress changed keys, explicit settings, or unknown expressions.
-func applicationIntegrationMatches(requested, current types.Map) bool {
+// An omitted OAuth2 object is unknown in an update plan. During planning
+// an unknown configuration expression must still be allowed to resolve.
+func applicationIntegrationMatches(requested, current types.Map, applying bool) bool {
 	if !known(requested) || !known(current) {
 		return false
 	}
@@ -164,7 +175,11 @@ func applicationIntegrationMatches(requested, current types.Map) bool {
 		if !known(item) || !known(live[key]) {
 			return false
 		}
-		if !item.(types.Object).Attributes()["oauth2_install_params"].IsNull() && !item.Equal(live[key]) {
+		params := item.(types.Object).Attributes()["oauth2_install_params"]
+		if params.IsNull() || applying && params.IsUnknown() {
+			continue
+		}
+		if !item.Equal(live[key]) {
 			return false
 		}
 	}
@@ -175,8 +190,8 @@ func applicationIntegrationMatches(requested, current types.Map) bool {
 // OAuth2 settings for an empty object. Preserve those settings when a sibling
 // changes and compare scopes as sets to avoid spurious PATCHes.
 func applicationIntegrationPatch(ctx context.Context, config types.Map, live map[string]applicationIntegrationWire, diags *diag.Diagnostics) map[string]applicationIntegrationWire {
-	requested := applicationIntegrationBody(ctx, config, diags)
-	if diags.HasError() || applicationIntegrationMatches(config, applicationIntegrationMap(ctx, live, diags)) {
+	requested := applicationIntegrationBody(ctx, config, true, diags)
+	if diags.HasError() {
 		return nil
 	}
 	for key, item := range live {

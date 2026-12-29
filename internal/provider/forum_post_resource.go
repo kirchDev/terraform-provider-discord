@@ -210,59 +210,123 @@ func (m forumPostResourceModel) threadSettings(ctx context.Context, live channel
 	return settings, nil
 }
 
+// Only differences from the final plan are candidates for a PATCH. If a
+// candidate also changed since refresh, applying it would overwrite drift.
+func (m forumPostResourceModel) pendingSettings(ctx context.Context, prior forumPostResourceModel, live channelDetails) (map[string]any, error) {
+	settings, err := m.threadSettings(ctx, live)
+	if err != nil || len(settings) == 0 {
+		return settings, err
+	}
+	changes, err := prior.threadSettings(ctx, live)
+	if err != nil {
+		return nil, err
+	}
+	for key := range settings {
+		if _, changed := changes[key]; changed {
+			return nil, messageConflict(key)
+		}
+	}
+	return settings, nil
+}
+
 func (r *forumPostResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan, prior, config forumPostResourceModel
+	var plan, state forumPostResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
-	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	thread, message, err := r.fetch(ctx, &prior)
-	if err == nil {
-		err = r.edit(ctx, config, prior, thread, message)
+	if !validSnowflake(state.ChannelID.ValueString()) || !plan.ID.Equal(state.ID) || !plan.ChannelID.Equal(state.ChannelID) {
+		resp.Diagnostics.AddError("Unexpected Discord post identity", "Refresh and review a plan for the original channel and post.")
+		return
 	}
-	if err != nil {
+	if err := r.edit(ctx, plan, &state); err != nil {
 		resp.Diagnostics.AddError("Unable to update Discord forum post", err.Error())
-		return
 	}
-	if err := r.readInto(ctx, &plan); err != nil {
-		resp.Diagnostics.AddError("Unable to read forum post after update", err.Error())
-		return
-	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	// Preserve a confirmed starter edit even if the following thread edit failed.
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
-func (r *forumPostResource) edit(ctx context.Context, config, prior forumPostResourceModel, thread channelDetails, message messageWire) error {
-	settings, err := config.threadSettings(ctx, thread)
-	if err != nil {
+func (r *forumPostResource) edit(ctx context.Context, plan forumPostResourceModel, state *forumPostResourceModel) error {
+	prior := *state
+	var settings map[string]any
+	var edit messageEdit
+	prepare := func() error {
+		thread, message, err := r.fetch(ctx, &prior)
+		if err != nil {
+			return err
+		}
+		state.setThread(thread)
+		settings, err = plan.pendingSettings(ctx, prior, thread)
+		if err != nil {
+			return err
+		}
+		edit, err = plan.prepareEdit(ctx, prior.messageFields, message)
 		return err
 	}
-	body, files, err := config.payload(ctx, &prior.messageFields, &message)
-	if err != nil {
+	if err := prepare(); err != nil {
 		return err
 	}
-	if len(settings) == 0 && len(body) == 0 {
-		return nil
-	}
-	// Reopen only when requested. Archive after the content edit so an update
-	// cannot silently reactivate the post or leave the message uneditable.
-	if thread.ThreadMetadata.Archived {
+	route := channelPath(prior.ID.ValueString())
+	if state.Archived.ValueBool() && (len(settings) > 0 || len(edit.body) > 0) {
 		if settings["archived"] != false {
 			return fmt.Errorf("post is archived. Set archived = false to reopen it before editing")
 		}
-		if err := r.client.Write(ctx, "PATCH", channelPath(thread.ID), map[string]any{"archived": false}, nil); err != nil {
+		if err := r.client.Write(ctx, "PATCH", route, map[string]any{"archived": false}, nil); err != nil {
 			return err
 		}
-		delete(settings, "archived")
-	}
-	if len(body) > 0 {
-		if err := sendMessage(ctx, r.client, "PATCH", messageRoute(thread.ID, thread.ID), body, files, nil); err != nil {
+		// Recheck both objects before using any attachment IDs or thread flags.
+		if err := prepare(); err != nil {
 			return err
 		}
+		if state.Archived.ValueBool() {
+			return fmt.Errorf("the post is still archived after reopening")
+		}
 	}
-	if len(settings) > 0 {
-		return r.client.Write(ctx, "PATCH", channelPath(thread.ID), settings, nil)
+
+	if _, err := edit.apply(ctx, r.client, &state.messageFields); err != nil {
+		return err
+	}
+	if len(edit.body) > 0 {
+		thread, err := r.fetchThread(ctx, state)
+		if err != nil {
+			return err
+		}
+		state.setThread(thread)
+		settings, err = plan.pendingSettings(ctx, prior, thread)
+		if err != nil {
+			return err
+		}
+		if state.Archived.ValueBool() && len(settings) > 0 {
+			return messageConflict("archived")
+		}
+	}
+	if len(settings) == 0 {
+		return nil
+	}
+	if err := r.client.Write(ctx, "PATCH", route, settings, nil); err != nil {
+		return err
+	}
+	thread, message, err := r.fetch(ctx, state)
+	if err != nil {
+		return err
+	}
+	state.setThread(thread)
+	if err := state.refresh(ctx, message); err != nil {
+		return err
+	}
+	if known(plan.Files) && !state.Files.Equal(plan.Files) {
+		return messageConflict("attachments")
+	}
+	if err := edit.plan.checkEdit(ctx, nil, state.messageFields); err != nil {
+		return err
+	}
+	remaining, err := plan.threadSettings(ctx, thread)
+	if err != nil {
+		return err
+	}
+	if len(remaining) != 0 {
+		return fmt.Errorf("the edited post did not confirm the planned settings. Refresh and review a new plan")
 	}
 	return nil
 }
@@ -292,26 +356,35 @@ func (r *forumPostResource) ImportState(ctx context.Context, req resource.Import
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 }
 
-func (r *forumPostResource) fetch(ctx context.Context, m *forumPostResourceModel) (channelDetails, messageWire, error) {
+func (r *forumPostResource) fetchThread(ctx context.Context, m *forumPostResourceModel) (channelDetails, error) {
 	var thread channelDetails
-	var msg messageWire
 	id := m.ID.ValueString()
 	if !validSnowflake(id) {
-		return thread, msg, fmt.Errorf("invalid forum post ID")
+		return thread, fmt.Errorf("invalid forum post ID")
 	}
 	if err := r.client.Get(ctx, channelPath(id), &thread); err != nil {
-		return thread, msg, err
+		return thread, err
 	}
 	if thread.ID != id || thread.ParentID == nil || !validSnowflake(*thread.ParentID) || thread.Type != channelTypePublicThread || thread.ThreadMetadata == nil || known(m.ChannelID) && m.ChannelID.ValueString() != *thread.ParentID {
-		return thread, msg, fmt.Errorf("channel %s is not the expected forum or media post", id)
+		return thread, fmt.Errorf("channel %s is not the expected forum or media post", id)
 	}
+	return thread, nil
+}
+
+func (r *forumPostResource) fetch(ctx context.Context, m *forumPostResourceModel) (channelDetails, messageWire, error) {
+	thread, err := r.fetchThread(ctx, m)
+	if err != nil {
+		return thread, messageWire{}, err
+	}
+	var msg messageWire
+	id := thread.ID
 	importing := !known(m.ChannelID)
 	if importing {
 		if err := r.verifyParent(ctx, *thread.ParentID); err != nil {
 			return thread, msg, err
 		}
 	}
-	msg, err := ownMessage(ctx, r.client, id, id)
+	msg, err = ownMessage(ctx, r.client, id, id)
 	if err == nil {
 		return thread, msg, nil
 	}
@@ -365,6 +438,11 @@ func (r *forumPostResource) readInto(ctx context.Context, m *forumPostResourceMo
 	if err != nil {
 		return err
 	}
+	m.setThread(a)
+	return m.refresh(ctx, message)
+}
+
+func (m *forumPostResourceModel) setThread(a channelDetails) {
 	m.ChannelID = types.StringPointerValue(a.ParentID)
 	m.Name = types.StringPointerValue(a.Name)
 	m.RateLimitPerUser = types.Int64Value(a.RateLimitPerUser)
@@ -374,5 +452,4 @@ func (r *forumPostResource) readInto(ctx context.Context, m *forumPostResourceMo
 	m.Locked = types.BoolValue(a.ThreadMetadata.Locked)
 	m.AutoArchiveDuration = types.Int64Value(a.ThreadMetadata.AutoArchiveDuration)
 	m.Tags = stringSetValue(a.AppliedTags)
-	return m.refresh(ctx, message)
 }

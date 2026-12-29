@@ -124,6 +124,50 @@ func messageEmbedSchema() schema.ListNestedAttribute {
 		},
 	}
 }
+
+// A planned list is authoritative, including its length and order. Omitted
+// Optional+Computed children can still be unknown on an unrelated edit.
+// Match moved rows first, then use list positions for in-place edits.
+func embedRowsWithDefaults(ctx context.Context, plan, current types.List, key string, omitted func(attr.Value) bool) types.List {
+	if !known(plan) || !known(current) || plan.Equal(current) {
+		return plan
+	}
+	rows, old := plan.Elements(), current.Elements()
+	matched := make([]attr.Value, len(rows))
+	for i, row := range rows {
+		name := row.(types.Object).Attributes()[key]
+		if !known(name) {
+			continue
+		}
+		for j, prev := range old {
+			if prev != nil && name.Equal(prev.(types.Object).Attributes()[key]) {
+				matched[i], old[j] = prev, nil
+				break
+			}
+		}
+	}
+	for i, row := range rows {
+		prev := matched[i]
+		if prev == nil && i < len(old) {
+			prev = old[i]
+		}
+		if !known(prev) || !known(row) {
+			continue
+		}
+		values := row.(types.Object).Attributes()
+		before := prev.(types.Object).Attributes()
+		for k, v := range values {
+			if omitted(v) {
+				values[k] = before[k]
+			} else if k == "fields" {
+				values[k] = embedRowsWithDefaults(ctx, v.(types.List), before[k].(types.List), "name", omitted)
+			}
+		}
+		rows[i] = types.ObjectValueMust(row.(types.Object).AttributeTypes(ctx), values)
+	}
+	return types.ListValueMust(plan.ElementType(ctx), rows)
+}
+
 func (m messageFields) richContent(ctx context.Context) (map[string]any, error) {
 	body := map[string]any{}
 	if v := m.Content; !v.IsNull() && !v.IsUnknown() {
@@ -260,11 +304,13 @@ func (m *messageFields) readEmbeds(ctx context.Context, a messageWire) error {
 		}
 		em.ImageURL = types.StringNull()
 		if ew.Image != nil {
-			em.ImageURL = nullIfEmpty(&ew.Image.URL)
+			url := attachmentURL(ew.Image.URL, a.Attachments)
+			em.ImageURL = nullIfEmpty(&url)
 		}
 		em.ThumbnailURL = types.StringNull()
 		if ew.Thumbnail != nil {
-			em.ThumbnailURL = nullIfEmpty(&ew.Thumbnail.URL)
+			url := attachmentURL(ew.Thumbnail.URL, a.Attachments)
+			em.ThumbnailURL = nullIfEmpty(&url)
 		}
 		fields, err := embedFieldsToState(ctx, ew.Fields)
 		if err != nil {

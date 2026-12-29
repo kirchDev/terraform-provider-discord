@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -127,15 +128,17 @@ func (r *applicationResource) ValidateConfig(ctx context.Context, req resource.V
 		}
 	}
 	if known(data.InstallParams) {
-		applicationInstallBody(ctx, path.Root("install_params"), data.InstallParams, &resp.Diagnostics)
+		applicationInstallBody(ctx, path.Root("install_params"), data.InstallParams, false, &resp.Diagnostics)
 	}
 	if known(data.IntegrationTypesConfig) {
-		applicationIntegrationBody(ctx, data.IntegrationTypesConfig, &resp.Diagnostics)
+		applicationIntegrationBody(ctx, data.IntegrationTypesConfig, false, &resp.Diagnostics)
 	}
 }
 
 func (r *applicationResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	r.apply(ctx, req.Config, applicationResourceModel{}, &resp.State, &resp.Diagnostics)
+	var data applicationResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
+	r.apply(ctx, data, applicationResourceModel{}, &resp.State, &resp.Diagnostics)
 }
 
 // For MapNestedAttribute, OpenTofu can propose a null map or nested object
@@ -156,7 +159,7 @@ func (r *applicationResource) ModifyPlan(ctx context.Context, req resource.Modif
 	configured, previous := config.Attributes(), state.Attributes()
 	const key = "integration_types_config"
 	requested, current := configured[key].(types.Map), previous[key].(types.Map)
-	if !requested.IsNull() && !applicationIntegrationMatches(requested, current) {
+	if !requested.IsNull() && !applicationIntegrationMatches(requested, current, false) {
 		return
 	}
 	for name, next := range plan.Attributes() {
@@ -171,48 +174,88 @@ func (r *applicationResource) ModifyPlan(ctx context.Context, req resource.Modif
 }
 
 func (r *applicationResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var prior applicationResourceModel
+	var plan, prior applicationResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
-	if !resp.Diagnostics.HasError() {
-		r.apply(ctx, req.Config, prior, &resp.State, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
 	}
+	if !validSnowflake(prior.ID.ValueString()) || known(plan.ID) && !plan.ID.Equal(prior.ID) {
+		resp.Diagnostics.AddError("Unexpected Discord application", "The plan and state must identify the same application.")
+		return
+	}
+	r.apply(ctx, plan, prior, &resp.State, &resp.Diagnostics)
 }
 
 func (m applicationResourceModel) patch(ctx context.Context, prior applicationResourceModel, live applicationWire, diags *diag.Diagnostics) map[string]any {
 	body := map[string]any{}
+	// The final plan includes ignored paths. A saved plan can also be stale:
+	// skip values already applied and reject conflicting edits before PATCH.
+	current := prior
+	updating := known(prior.ID)
+	if updating {
+		current.refresh(ctx, live, diags)
+	}
+	changed := func(key string, want, old, actual attr.Value) bool {
+		if !known(want) || want.Equal(actual) {
+			return false
+		}
+		if updating && !old.Equal(actual) {
+			diags.AddError("Discord application changed since planning", "Refresh and review "+key+" before applying a new plan. No update was sent.")
+			return false
+		}
+		return true
+	}
 	// Follow Edit Current Application and Install Params in the public API
 	// reference. The preview form instead models a localized description
 	// object and numeric permissions. Keep permission strings lossless.
-	if known(m.Description) && !m.Description.Equal(prior.Description) {
+	if changed("description", m.Description, prior.Description, current.Description) {
 		body["description"] = m.Description.ValueString()
 	}
-	applicationPatchString(body, "custom_install_url", m.CustomInstallURL, prior.CustomInstallURL)
-	applicationPatchString(body, "role_connections_verification_url", m.RoleConnectionsVerificationURL, prior.RoleConnectionsVerificationURL)
-	applicationPatchString(body, "interactions_endpoint_url", m.InteractionsEndpointURL, prior.InteractionsEndpointURL)
-	applicationPatchString(body, "event_webhooks_url", m.EventWebhooksURL, prior.EventWebhooksURL)
+	for _, field := range []struct {
+		key               string
+		want, old, actual types.String
+	}{
+		{"custom_install_url", m.CustomInstallURL, prior.CustomInstallURL, current.CustomInstallURL},
+		{"role_connections_verification_url", m.RoleConnectionsVerificationURL, prior.RoleConnectionsVerificationURL, current.RoleConnectionsVerificationURL},
+		{"interactions_endpoint_url", m.InteractionsEndpointURL, prior.InteractionsEndpointURL, current.InteractionsEndpointURL},
+		{"event_webhooks_url", m.EventWebhooksURL, prior.EventWebhooksURL, current.EventWebhooksURL},
+	} {
+		if updating && field.actual.IsNull() && field.want.ValueString() == "" {
+			continue // Discord reports a cleared URL as null.
+		}
+		if changed(field.key, field.want, field.old, field.actual) {
+			body[field.key] = nullableText(field.want)
+		}
+	}
 	applicationPatchString(body, "icon", m.IconDataURI, prior.IconDataURI)
 	applicationPatchString(body, "cover_image", m.CoverImageDataURI, prior.CoverImageDataURI)
-	if known(m.EventWebhooksStatus) && !m.EventWebhooksStatus.Equal(prior.EventWebhooksStatus) {
+	if changed("event_webhooks_status", m.EventWebhooksStatus, prior.EventWebhooksStatus, current.EventWebhooksStatus) {
 		body["event_webhooks_status"] = m.EventWebhooksStatus.ValueInt64()
 	}
 	for _, setting := range []struct {
-		name       string
-		value, old types.Set
+		name               string
+		value, old, actual types.Set
 	}{
-		{"tags", m.Tags, prior.Tags}, {"event_webhooks_types", m.EventWebhooksTypes, prior.EventWebhooksTypes},
+		{"tags", m.Tags, prior.Tags, current.Tags},
+		{"event_webhooks_types", m.EventWebhooksTypes, prior.EventWebhooksTypes, current.EventWebhooksTypes},
 	} {
-		if known(setting.value) && !setting.value.Equal(setting.old) {
+		if changed(setting.name, setting.value, setting.old, setting.actual) {
 			values := []string{}
 			diags.Append(setting.value.ElementsAs(ctx, &values, false)...)
 			body[setting.name] = values
 		}
 	}
-	if known(m.InstallParams) && !m.InstallParams.Equal(prior.InstallParams) {
-		body["install_params"] = applicationInstallBody(ctx, path.Root("install_params"), m.InstallParams, diags)
+	if changed("install_params", m.InstallParams, prior.InstallParams, current.InstallParams) {
+		body["install_params"] = applicationInstallBody(ctx, path.Root("install_params"), m.InstallParams, true, diags)
 	}
 	if known(m.IntegrationTypesConfig) {
-		if contexts := applicationIntegrationPatch(ctx, m.IntegrationTypesConfig, live.IntegrationTypesConfig, diags); contexts != nil {
-			body["integration_types_config"] = contexts
+		if !updating {
+			current.IntegrationTypesConfig = applicationIntegrationMap(ctx, live.IntegrationTypesConfig, diags)
+		}
+		if !applicationIntegrationMatches(m.IntegrationTypesConfig, current.IntegrationTypesConfig, true) &&
+			changed("integration_types_config", m.IntegrationTypesConfig, prior.IntegrationTypesConfig, current.IntegrationTypesConfig) {
+			body["integration_types_config"] = applicationIntegrationPatch(ctx, m.IntegrationTypesConfig, live.IntegrationTypesConfig, diags)
 		}
 	}
 	// Only limited intent flags are writable. Preserve every unconfigured
@@ -224,18 +267,21 @@ func (m applicationResourceModel) patch(ctx context.Context, prior applicationRe
 			return body
 		}
 		flags := *live.Flags & mutable
-		for bit, value := range map[int64]types.Bool{
-			applicationPresenceLimited:       m.GatewayPresenceLimited,
-			applicationGuildMembersLimited:   m.GatewayGuildMembersLimited,
-			applicationMessageContentLimited: m.GatewayMessageContentLimited,
+		for _, intent := range []struct {
+			bit               int64
+			want, old, actual types.Bool
+		}{
+			{applicationPresenceLimited, m.GatewayPresenceLimited, prior.GatewayPresenceLimited, current.GatewayPresenceLimited},
+			{applicationGuildMembersLimited, m.GatewayGuildMembersLimited, prior.GatewayGuildMembersLimited, current.GatewayGuildMembersLimited},
+			{applicationMessageContentLimited, m.GatewayMessageContentLimited, prior.GatewayMessageContentLimited, current.GatewayMessageContentLimited},
 		} {
-			if !known(value) {
+			if !changed("limited intents", intent.want, intent.old, intent.actual) {
 				continue
 			}
-			if value.ValueBool() {
-				flags |= bit
+			if intent.want.ValueBool() {
+				flags |= intent.bit
 			} else {
-				flags &^= bit
+				flags &^= intent.bit
 			}
 		}
 		if flags != *live.Flags&mutable {
@@ -245,9 +291,7 @@ func (m applicationResourceModel) patch(ctx context.Context, prior applicationRe
 	return body
 }
 
-func (r *applicationResource) apply(ctx context.Context, config tfsdk.Config, prior applicationResourceModel, state *tfsdk.State, diags *diag.Diagnostics) {
-	var data applicationResourceModel
-	diags.Append(config.Get(ctx, &data)...)
+func (r *applicationResource) apply(ctx context.Context, data, prior applicationResourceModel, state *tfsdk.State, diags *diag.Diagnostics) {
 	if diags.HasError() {
 		return
 	}
@@ -276,9 +320,24 @@ func (r *applicationResource) apply(ctx context.Context, config tfsdk.Config, pr
 		}
 		app = updated
 	}
+	// Discord does not specify whether a subset replaces or merges with
+	// existing contexts. Verify the persisted map, even if PATCH echoed it.
+	contexts, changed := body["integration_types_config"].(map[string]applicationIntegrationWire)
+	verify := changed && known(prior.ID)
+	if verify {
+		var confirmed applicationWire
+		if err := r.client.Get(ctx, "/applications/@me", &confirmed); err != nil || confirmed.ID != app.ID {
+			diags.AddError("Unable to verify installation contexts", "The update may have succeeded. Refresh and verify the application and its installation settings before retrying.")
+			return
+		}
+		app = confirmed
+	}
 	data.refresh(ctx, app, diags)
 	if !diags.HasError() {
 		diags.Append(state.Set(ctx, &data)...)
+	}
+	if verify && !applicationIntegrationMatches(applicationIntegrationMap(ctx, contexts, diags), data.IntegrationTypesConfig, false) {
+		diags.AddError("Installation contexts not confirmed", "Discord reported different installation contexts or OAuth2 settings after the update. Refresh and review the current settings before retrying.")
 	}
 }
 

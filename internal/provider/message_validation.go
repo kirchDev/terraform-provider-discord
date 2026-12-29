@@ -225,6 +225,11 @@ func keepUnchangedMessagePlan(ctx context.Context, req resource.ModifyPlanReques
 		if value.IsNull() && schema[name].IsComputed() {
 			continue
 		}
+		// In configuration, only null children are omitted. An unknown
+		// expression must still be resolved before treating a plan as empty.
+		if name == "embeds" && known(value) {
+			value = embedRowsWithDefaults(ctx, value.(types.List), before[name].(types.List), "title", attr.Value.IsNull)
+		}
 		if !value.Equal(before[name]) {
 			return
 		}

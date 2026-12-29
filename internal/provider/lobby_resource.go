@@ -158,16 +158,14 @@ func (r *lobbyResource) Read(ctx context.Context, req resource.ReadRequest, resp
 func (r *lobbyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var m, prior lobbyModel
 	resp.Diagnostics.Append(checkLobbyRead(req.Private.GetKey(ctx, lobbyPendingRead))...)
-	resp.Diagnostics.Append(req.Config.Get(ctx, &m)...)
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
-	// The optional URL is not computed. Honor lifecycle.ignore_changes
-	// on unrelated edits by using the effective value from the plan.
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root(lobbyWebhookKey), &m.OverrideURL)...)
+	checkLobbyMetadata(&resp.Diagnostics, m.Metadata)
 	checkLobbyWebhook(m.OverrideURL, true, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if !validSnowflakes(prior.ID.ValueString(), prior.ApplicationID.ValueString()) || !m.ApplicationID.Equal(prior.ApplicationID) {
+	if !validSnowflakes(prior.ID.ValueString(), prior.ApplicationID.ValueString()) || !m.ApplicationID.Equal(prior.ApplicationID) || known(m.ID) && !m.ID.Equal(prior.ID) {
 		resp.Diagnostics.AddError("Unexpected lobby application", "The plan and state must identify the same application.")
 		return
 	}
@@ -182,8 +180,13 @@ func (r *lobbyResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		resp.Diagnostics.AddError("Invalid metadata", err.Error())
 		return
 	}
-	if m.Metadata.Equal(lobbyMetadataValue(live.Metadata)) {
+	// A metadata PATCH replaces the entire map, including ignored keys.
+	current := lobbyMetadataValue(live.Metadata)
+	if m.Metadata.Equal(current) {
 		delete(body, "metadata")
+	} else if known(m.Metadata) && !current.Equal(prior.Metadata) {
+		resp.Diagnostics.AddError("Lobby metadata changed since planning", "Refresh and review a new plan before changing this lobby. No update was sent.")
+		return
 	}
 	if known(m.IdleTimeout) && !m.IdleTimeout.Equal(prior.IdleTimeout) {
 		body["idle_timeout_seconds"] = m.IdleTimeout.ValueInt64()
@@ -196,7 +199,7 @@ func (r *lobbyResource) Update(ctx context.Context, req resource.UpdateRequest, 
 			actual = prior.OverrideURL
 		}
 		if !m.OverrideURL.Equal(actual) {
-			if m.OverrideURL.Equal(prior.OverrideURL) {
+			if known(prior.OverrideURL) && !actual.Equal(prior.OverrideURL) {
 				prior.apply(live)
 				prior.applyWebhook(live, false, &resp.Diagnostics)
 				resp.Diagnostics.Append(resp.State.Set(ctx, &prior)...)
@@ -223,7 +226,11 @@ func (r *lobbyResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		}
 		live = changed
 	}
+	plannedMetadata := m.Metadata
 	m.apply(live)
+	if known(plannedMetadata) && !plannedMetadata.Equal(m.Metadata) {
+		resp.Diagnostics.AddError("Lobby metadata not confirmed", "Discord reported different metadata after the update. Refresh and review the lobby before retrying.")
+	}
 	m.applyWebhook(live, true, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }

@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -141,8 +142,7 @@ func (r *autoModerationRuleResource) Schema(_ context.Context, _ resource.Schema
 			"mention_raid_protection_enabled": schema.BoolAttribute{
 				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
 				MarkdownDescription: "Whether to automatically detect and block mention raids (trigger type `5`, mention spam). " +
-					"Because Discord replaces `trigger_metadata` wholesale on every update, this provider always re-sends the " +
-					"managed value so the setting is never silently cleared.",
+					"Changing either mention setting sends both known values together. Other edits omit `trigger_metadata`.",
 				Optional: true,
 				Computed: true,
 			},
@@ -219,8 +219,8 @@ func (r *autoModerationRuleResource) body(ctx context.Context, m *autoModeration
 	if v := m.MentionRaidProtectionEnabled; !v.IsNull() && !v.IsUnknown() {
 		meta["mention_raid_protection_enabled"] = v.ValueBool()
 	}
-	// Discord replaces this object wholesale. Keep only the fields supported
-	// by this trigger, including explicit empty arrays used to clear filters.
+	// Include only fields supported by this trigger. Keep explicit empty
+	// arrays so a planned filter removal reaches Discord.
 	switch m.TriggerType.ValueInt64() {
 	case 1, 6:
 		delete(meta, "presets")
@@ -321,28 +321,85 @@ func (r *autoModerationRuleResource) Read(ctx context.Context, req resource.Read
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
+// Compare Terraform values so set order is irrelevant and action order is
+// preserved. The creator is read-only and can be unknown in an update plan.
+func (m autoModerationRuleResourceModel) changes(live autoModerationRuleResourceModel) []string {
+	current := autoModValues(live)
+	var changed []string
+	for name, value := range autoModValues(m) {
+		if name != "creator_id" && !value.Equal(current[name]) {
+			changed = append(changed, name)
+		}
+	}
+	slices.Sort(changed)
+	return changed
+}
+
+func (r *autoModerationRuleResource) patch(ctx context.Context, prior, plan, live autoModerationRuleResourceModel) (map[string]any, error) {
+	body, err := r.body(ctx, &plan)
+	if err != nil {
+		return nil, err
+	}
+	delete(body, "trigger_type")
+	metadata, _ := body["trigger_metadata"].(map[string]any)
+	patch := map[string]any{}
+	drift := prior.changes(live)
+	for _, name := range plan.changes(live) {
+		// A saved plan can carry known values even for omitted or ignored
+		// settings. Never restore one over a later edit to the rule.
+		if slices.Contains(drift, name) {
+			return nil, fmt.Errorf("%s changed since planning. Refresh and review a new plan. No update was sent", name)
+		}
+		// Discord accepts a single metadata object. Send its planned sibling
+		// fields together only when a trigger setting actually changed.
+		if _, nested := metadata[name]; nested {
+			name = "trigger_metadata"
+		}
+		value, ok := body[name]
+		if !ok {
+			return nil, fmt.Errorf("cannot send the planned value of %s", name)
+		}
+		patch[name] = value
+	}
+	return patch, nil
+}
+
 func (r *autoModerationRuleResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan autoModerationRuleResourceModel
+	var plan, prior autoModerationRuleResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	body, err := r.body(ctx, &plan)
+	if !plan.ID.Equal(prior.ID) || !plan.ServerID.Equal(prior.ServerID) || !plan.TriggerType.Equal(prior.TriggerType) {
+		resp.Diagnostics.AddError("Unexpected AutoMod rule", "The plan and state must identify the same rule, guild and trigger type.")
+		return
+	}
+	live := prior
+	if err := r.readInto(ctx, &live); err != nil {
+		resp.Diagnostics.AddError("Unable to read auto-moderation rule before update", err.Error())
+		return
+	}
+	body, err := r.patch(ctx, prior, plan, live)
 	if err != nil {
-		resp.Diagnostics.AddError("Invalid auto-moderation rule configuration", err.Error())
+		resp.Diagnostics.AddError("Cannot update Discord auto-moderation rule", err.Error())
 		return
 	}
-	// trigger_type is immutable on update; omit it.
-	delete(body, "trigger_type")
-	if err := r.client.Write(ctx, "PATCH", r.rulesPath(&plan)+"/"+plan.ID.ValueString(), body, nil); err != nil {
-		resp.Diagnostics.AddError("Unable to update Discord auto-moderation rule", err.Error())
-		return
+	if len(body) != 0 {
+		if err := r.client.Write(ctx, "PATCH", r.rulesPath(&prior)+"/"+prior.ID.ValueString(), body, nil); err != nil {
+			resp.Diagnostics.AddError("Unable to update Discord auto-moderation rule", err.Error())
+			return
+		}
+		if err := r.readInto(ctx, &live); err != nil {
+			resp.Diagnostics.AddError("Unable to read auto-moderation rule after update", err.Error())
+			return
+		}
+		if pending := plan.changes(live); len(pending) != 0 {
+			resp.Diagnostics.AddError("Unable to confirm Discord auto-moderation rule update",
+				"Discord returned different values for "+strings.Join(pending, ", ")+". Refresh and review a new plan before retrying.")
+		}
 	}
-	if err := r.readInto(ctx, &plan); err != nil {
-		resp.Diagnostics.AddError("Unable to read auto-moderation rule after update", err.Error())
-		return
-	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &live)...)
 }
 
 func (r *autoModerationRuleResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -371,6 +428,10 @@ func (r *autoModerationRuleResource) readInto(ctx context.Context, m *autoModera
 	var a automodRuleWire
 	if err := r.client.Get(ctx, r.rulesPath(m)+"/"+m.ID.ValueString(), &a); err != nil {
 		return err
+	}
+	if a.ID != m.ID.ValueString() || a.GuildID != m.ServerID.ValueString() ||
+		(known(m.TriggerType) && a.TriggerType != m.TriggerType.ValueInt64()) {
+		return fmt.Errorf("received a different AutoMod rule, guild or trigger type")
 	}
 	return a.state(ctx, m)
 }

@@ -26,6 +26,7 @@ var (
 	_ resource.Resource                = (*welcomeScreenResource)(nil)
 	_ resource.ResourceWithConfigure   = (*welcomeScreenResource)(nil)
 	_ resource.ResourceWithImportState = (*welcomeScreenResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*welcomeScreenResource)(nil)
 )
 
 // NewWelcomeScreenResource returns a new discord_welcome_screen resource.
@@ -124,6 +125,27 @@ func (r *welcomeScreenResource) Configure(_ context.Context, req resource.Config
 	r.client = c
 }
 
+// An omitted channel list can mark enabled unknown even after the list
+// modifier restores the channels. Keep the refreshed guild feature only
+// when it is the sole difference. A real edit still needs a fresh read.
+func (r *welcomeScreenResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || req.Plan.Raw.Equal(req.State.Raw) {
+		return
+	}
+	var plan, state welcomeScreenResourceModel
+	var enabled types.Bool
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("enabled"), &enabled)...)
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() || !enabled.IsNull() || !plan.Enabled.IsUnknown() {
+		return
+	}
+	if plan.ServerID.Equal(state.ServerID) && plan.Description.Equal(state.Description) &&
+		plan.WelcomeChannels.Equal(state.WelcomeChannels) {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("enabled"), state.Enabled)...)
+	}
+}
+
 func (r *welcomeScreenResource) screenPath(m *welcomeScreenResourceModel) string {
 	return "/guilds/" + m.ServerID.ValueString() + "/welcome-screen"
 }
@@ -165,6 +187,7 @@ func (r *welcomeScreenResource) Create(ctx context.Context, req resource.CreateR
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	config.ServerID = plan.ServerID
 	if err := r.apply(ctx, &config); err != nil {
 		resp.Diagnostics.AddError("Unable to set Discord welcome screen", err.Error())
 		return
@@ -194,13 +217,52 @@ func (r *welcomeScreenResource) Read(ctx context.Context, req resource.ReadReque
 }
 
 func (r *welcomeScreenResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan, config welcomeScreenResourceModel
+	var plan, config, prior welcomeScreenResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.apply(ctx, &config); err != nil {
+	if plan.ServerID.ValueString() == "" || !plan.ServerID.Equal(prior.ServerID) {
+		resp.Diagnostics.AddError("Discord welcome screen server mismatch", "The planned server must match the existing server for an update. Create a new plan.")
+		return
+	}
+
+	// A saved plan can outlive a change in Discord. Only known plan values
+	// constrain the result, e.g. an omitted enabled flag may still be unknown.
+	current := prior
+	if err := r.readInto(ctx, &current); err != nil {
+		resp.Diagnostics.AddError("Unable to check Discord welcome screen before update", err.Error())
+		return
+	}
+	matchesCurrent := func(expected welcomeScreenResourceModel) bool {
+		return (plan.Enabled.IsUnknown() || expected.Enabled.Equal(current.Enabled)) &&
+			(plan.Description.IsUnknown() || expected.Description.Equal(current.Description)) &&
+			(plan.WelcomeChannels.IsUnknown() || expected.WelcomeChannels.Equal(current.WelcomeChannels))
+	}
+	if !matchesCurrent(prior) {
+		resp.Diagnostics.Append(resp.State.Set(ctx, &current)...)
+		if !matchesCurrent(plan) {
+			resp.Diagnostics.AddError("Discord welcome screen changed since planning",
+				"No changes were sent. Review the refreshed welcome screen and create a new plan before applying again.")
+		}
+		return
+	}
+
+	// Apply receives raw configuration, including ignored paths. Use it only
+	// to detect omitted fields. The plan carries the effective nested values.
+	patch := welcomeScreenResourceModel{ServerID: plan.ServerID}
+	if !config.Enabled.IsNull() && !plan.Enabled.Equal(prior.Enabled) {
+		patch.Enabled = plan.Enabled
+	}
+	if !config.Description.IsNull() && !plan.Description.Equal(prior.Description) {
+		patch.Description = plan.Description
+	}
+	if !config.WelcomeChannels.IsNull() && !plan.WelcomeChannels.Equal(prior.WelcomeChannels) {
+		patch.WelcomeChannels = plan.WelcomeChannels
+	}
+	if err := r.apply(ctx, &patch); err != nil {
 		resp.Diagnostics.AddError("Unable to update Discord welcome screen", err.Error())
 		return
 	}

@@ -106,6 +106,18 @@ func (r *soundboardSoundResource) ModifyPlan(ctx context.Context, req resource.M
 	}
 	var conf soundboardSoundResourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &conf)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if known(conf.EmojiID) && known(conf.EmojiName) && !req.State.Raw.IsNull() {
+		// A forced replacement can still be replanned without the ignored value.
+		var prior soundboardSoundResourceModel
+		resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+		if !resp.Diagnostics.HasError() && conf.emojiConflict(prior) {
+			resp.Diagnostics.AddWarning("Conflicting sound emojis", soundEmojiConflict)
+		}
+		return
+	}
 	// Selecting one emoji kind also clears the other, even if it is in prior state.
 	if known(conf.EmojiID) && conf.EmojiName.IsNull() {
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("emoji_name"), types.StringNull())...)

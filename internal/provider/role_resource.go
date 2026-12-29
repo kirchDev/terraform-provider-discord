@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -211,8 +212,7 @@ func (r *roleResource) ValidateConfig(ctx context.Context, req resource.Validate
 	}
 }
 
-// Read optional computed inputs from the configuration. An imported role's
-// colors, permissions and position must survive an unrelated edit.
+// Position has its own endpoint. Discord does not store role descriptions.
 func (r *roleResource) body(m *roleResourceModel) map[string]any {
 	body := map[string]any{}
 	if known(m.Name) {
@@ -290,37 +290,105 @@ func (r *roleResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
-func (r *roleResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan, config roleResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
-	if resp.Diagnostics.HasError() {
-		return
+// The final plan includes defaults and ignore_changes. A configured value
+// alone is not permission to replay it over an edit made since planning.
+func (r *roleResource) updateBody(plan, prior, live *roleResourceModel) (map[string]any, error) {
+	if known(plan.Permissions) && live.Permissions.ValueString() == "" {
+		return nil, fmt.Errorf("response omitted role permissions")
+	}
+	body := r.body(plan)
+	colors := plan.Colors
+	if known(plan.Color) && !plan.Color.Equal(prior.Color) && !known(colors) {
+		// Changing the legacy scalar sets a solid color. Check the entire
+		// gradient before replacing it, even when the primary still matches.
+		colors = roleColors{Primary: plan.Color.ValueInt64()}.value()
+	}
+	if known(plan.Color) && known(colors) && !plan.Color.Equal(colors.Attributes()["primary_color"]) {
+		return nil, fmt.Errorf("conflicting planned color and colors.primary_color. Check ignore_changes and plan again")
+	}
+	for key, values := range map[string][3]attr.Value{
+		"name":          {plan.Name, prior.Name, live.Name},
+		"permissions":   {plan.Permissions, prior.Permissions, live.Permissions},
+		"hoist":         {plan.Hoist, prior.Hoist, live.Hoist},
+		"mentionable":   {plan.Mentionable, prior.Mentionable, live.Mentionable},
+		"color":         {plan.Color, prior.Color, live.Color},
+		"colors":        {colors, prior.Colors, live.Colors},
+		"unicode_emoji": {plan.UnicodeEmoji, prior.UnicodeEmoji, live.UnicodeEmoji},
+		"position":      {plan.Position, prior.Position, live.Position},
+	} {
+		want, before, now := values[0], values[1], values[2]
+		if !known(want) || want.Equal(now) {
+			delete(body, key)
+		} else if !now.Equal(before) {
+			return nil, fmt.Errorf("role %s changed since planning. Review the role and plan again", key)
+		}
 	}
 
-	var prior roleResourceModel
+	// Upload bytes are local state. Only the icon hash can reveal a
+	// concurrent replacement. Only an earlier upload owns an icon clear.
+	upload := known(plan.IconDataURI) && !plan.IconDataURI.Equal(prior.IconDataURI)
+	clear := plan.IconDataURI.IsNull() && known(prior.IconDataURI)
+	emoji := known(plan.UnicodeEmoji) && !plan.UnicodeEmoji.Equal(prior.UnicodeEmoji)
+	if upload && known(plan.UnicodeEmoji) || emoji && known(plan.IconDataURI) {
+		return nil, fmt.Errorf("conflicting planned role icons. Check ignore_changes and plan again")
+	}
+	if !upload {
+		delete(body, "icon")
+	}
+	if upload && known(live.UnicodeEmoji) {
+		if !live.UnicodeEmoji.Equal(prior.UnicodeEmoji) {
+			return nil, fmt.Errorf("role emoji changed since planning. Review the role and plan again")
+		}
+		body["unicode_emoji"] = nil
+	}
+	if upload || (clear || emoji) && known(live.IconHash) {
+		if !live.IconHash.Equal(prior.IconHash) {
+			return nil, fmt.Errorf("role icon changed since planning. Review the role and plan again")
+		}
+		if clear {
+			body["icon"] = nil
+		}
+	}
+	return body, nil
+}
+
+func (r *roleResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan, prior roleResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	body := r.body(&config)
-	// Re-sending an unchanged scalar would clear a gradient configured in
-	// Discord. A configured colors object instead owns all three components.
-	if known(config.Color) && config.Color.Equal(prior.Color) || known(config.Colors) && config.Colors.Equal(prior.Colors) {
-		delete(body, "colors")
+
+	if !known(plan.ServerID) || !plan.ServerID.Equal(prior.ServerID) || !known(plan.ID) || !plan.ID.Equal(prior.ID) {
+		resp.Diagnostics.AddError("Unexpected role identity", "The planned guild or role differs from the one in state. Plan again.")
+		return
 	}
-	if known(prior.IconDataURI) && config.IconDataURI.IsNull() {
-		body["icon"] = nil
+
+	// Check both endpoints before writing to either one.
+	live := plan
+	if err := r.readInto(ctx, &live); err != nil {
+		resp.Diagnostics.AddError("Unable to read role before update", err.Error())
+		return
 	}
-	if known(config.IconDataURI) && known(prior.UnicodeEmoji) {
-		body["unicode_emoji"] = nil
-	}
-	itemPath := r.rolesPath(&plan) + "/" + plan.ID.ValueString()
-	if err := r.client.Write(ctx, "PATCH", itemPath, body, nil); err != nil {
+	body, err := r.updateBody(&plan, &prior, &live)
+	if err != nil {
 		resp.Diagnostics.AddError("Unable to update Discord role", err.Error())
 		return
 	}
-	if known(config.Position) && !config.Position.Equal(prior.Position) {
+	move := known(plan.Position) && !plan.Position.Equal(live.Position)
+	if len(body) == 0 && !move {
+		resp.Diagnostics.Append(resp.State.Set(ctx, &live)...)
+		return
+	}
+	if len(body) != 0 {
+		itemPath := r.rolesPath(&plan) + "/" + plan.ID.ValueString()
+		if err := r.client.Write(ctx, "PATCH", itemPath, body, nil); err != nil {
+			resp.Diagnostics.AddError("Unable to update Discord role", err.Error())
+			return
+		}
+	}
+	if move {
 		if err := r.setPosition(ctx, &plan); err != nil {
 			resp.Diagnostics.AddError("Unable to set Discord role position", err.Error())
 			return

@@ -87,15 +87,100 @@ func (m *messageFields) readAttachments(ctx context.Context, items []messageAtta
 		}
 		rows = append(rows, v)
 	}
-	// Compare stable IDs and editable metadata. A later content scan can add
-	// classification bits to flags without any change to the user's files.
-	if known(m.Files) && known(m.Attachments) && filesDrifted(m.Attachments.Elements(), rows) {
-		m.Files = types.ListNull(m.Files.ElementType(ctx))
+	if known(m.Files) && known(m.Attachments) {
+		old := m.Attachments.Elements()
+		ids := make([]string, len(old))
+		for i, row := range old {
+			ids[i] = row.(types.Object).Attributes()["id"].(types.String).ValueString()
+		}
+		if err := m.bindFiles(ctx, ids, items); err != nil {
+			return err
+		}
 	}
 	m.Attachments = types.ListValueMust(typ, rows)
 	return nil
 }
 
+// Keep local upload bytes with their confirmed ID across refreshes. An
+// additional remote file is retained by ID, never by borrowing another
+// file's data. An omitted files attribute remains unmanaged.
+func (m *messageFields) bindFiles(ctx context.Context, ids []string, items []messageAttachment) error {
+	var inputs []messageFile
+	if d := m.Files.ElementsAs(ctx, &inputs, false); d.HasError() {
+		return fmt.Errorf("reading upload identities: %v", d.Errors())
+	}
+	byID := make(map[string]messageFile, len(inputs))
+	for i, f := range inputs {
+		id := f.ID.ValueString()
+		if id == "" && len(inputs) == len(ids) {
+			id = ids[i]
+		}
+		if id == "" {
+			continue
+		}
+		if _, ambiguous := byID[id]; ambiguous {
+			f = messageFile{ID: types.StringValue(id)}
+		}
+		byID[id] = f
+	}
+	seen := map[string]bool{}
+	files := make([]messageFile, 0, len(items))
+	for _, a := range items {
+		if !validSnowflake(a.ID) || seen[a.ID] {
+			m.Files = types.ListNull(m.Files.ElementType(ctx))
+			return nil
+		}
+		seen[a.ID] = true
+		f, linked := byID[a.ID]
+		if !linked || known(f.Filename) && f.Filename.ValueString() != a.Filename || known(f.Title) && f.Title.ValueString() != derefStr(a.Title) {
+			f = messageFile{ID: types.StringValue(a.ID)}
+		}
+		if known(f.Description) && f.Description.ValueString() != derefStr(a.Description) {
+			f.Description = types.StringPointerValue(a.Description)
+		}
+		if known(f.IsSpoiler) {
+			f.IsSpoiler = types.BoolValue(a.Flags&(1<<3) != 0)
+		}
+		files = append(files, f)
+	}
+	list, d := types.ListValueFrom(ctx, m.Files.ElementType(ctx), files)
+	if d.HasError() {
+		return fmt.Errorf("binding uploads to attachments: %v", d.Errors())
+	}
+	m.Files = list
+	return nil
+}
+
+// An unexpected response can still identify a completed upload. Use only
+// new IDs confirmed by both the PATCH response and readback. Never infer
+// ownership of an old file from its name.
+func (e messageEdit) partialFileIDs(sent []map[string]any, reply messageWire) []string {
+	ids := make([]string, len(sent))
+	old := map[string]bool{}
+	for _, a := range e.live.Attachments {
+		old[a.ID] = true
+	}
+	for i, item := range sent {
+		if id, retained := item["id"].(string); retained {
+			ids[i] = id
+			continue
+		}
+		part := e.files[item["id"].(int)]
+		for _, a := range reply.Attachments {
+			if old[a.ID] || a.Filename != part.Name || a.Size != int64(len(part.Content)) {
+				continue
+			}
+			if ids[i] != "" {
+				ids[i] = ""
+				break
+			}
+			ids[i] = a.ID
+		}
+	}
+	return ids
+}
+
+// Ignore classification flags, dimensions and other computed scan results.
 func filesDrifted(old, now []attr.Value) bool {
 	if len(old) != len(now) {
 		return true
@@ -139,6 +224,46 @@ func decodeMessageUpload(value string) (string, []byte, error) {
 	return media, data, nil
 }
 
+// Reserve explicit IDs first. Match whole uploads before allowing changes to
+// their editable metadata, so a reordered duplicate keeps its own ID.
+func retainedFileIDs(files, previous []messageFile, attachments []attr.Value) ([]string, error) {
+	ids := make([]string, len(files))
+	used := map[string]bool{}
+	for i, f := range files {
+		if err := checkMessageFile(f); err != nil {
+			return nil, fmt.Errorf("files[%d]: %w", i, err)
+		}
+		if known(f.ID) {
+			ids[i] = f.ID.ValueString()
+			used[ids[i]] = true
+		}
+	}
+	for _, exact := range []bool{true, false} {
+		for i, f := range files {
+			if ids[i] != "" {
+				continue
+			}
+			for j, old := range previous {
+				if !f.DataURI.Equal(old.DataURI) || !f.Filename.Equal(old.Filename) || !f.Title.Equal(old.Title) {
+					continue
+				}
+				if exact && (!f.Description.Equal(old.Description) || !f.IsSpoiler.Equal(old.IsSpoiler)) {
+					continue
+				}
+				if len(previous) != len(attachments) {
+					return nil, fmt.Errorf("cannot match previous uploads to attachment IDs. Refresh and review a new plan")
+				}
+				id := attachments[j].(types.Object).Attributes()["id"].(types.String).ValueString()
+				if !used[id] {
+					ids[i], used[id] = id, true
+					break
+				}
+			}
+		}
+	}
+	return ids, nil
+}
+
 func messageUploads(ctx context.Context, items types.List, prior *messageFields, live *messageWire) ([]client.FilePart, []map[string]any, error) {
 	var files, previous []messageFile
 	if d := items.ElementsAs(ctx, &files, false); d.HasError() {
@@ -147,10 +272,16 @@ func messageUploads(ctx context.Context, items types.List, prior *messageFields,
 	if len(files) > 10 {
 		return nil, nil, fmt.Errorf("a message can contain up to 10 files")
 	}
+	var attachments []attr.Value
 	if prior != nil && known(prior.Files) {
+		attachments = prior.Attachments.Elements()
 		if d := prior.Files.ElementsAs(ctx, &previous, false); d.HasError() {
 			return nil, nil, fmt.Errorf("reading existing files: %v", d.Errors())
 		}
+	}
+	ids, err := retainedFileIDs(files, previous, attachments)
+	if err != nil {
+		return nil, nil, err
 	}
 	// Preserve IDs for unchanged uploads. For an edit, Discord treats the
 	// attachments array as the complete desired list of old and new files.
@@ -164,15 +295,8 @@ func messageUploads(ctx context.Context, items types.List, prior *messageFields,
 	parts := make([]client.FilePart, 0, len(files))
 	size := 0
 	for i, f := range files {
-		if err := checkMessageFile(f); err != nil {
-			return nil, nil, fmt.Errorf("files[%d]: %w", i, err)
-		}
-		id := f.ID.ValueString()
-		if id == "" && i < len(previous) && i < len(prior.Attachments.Elements()) && f.DataURI.Equal(previous[i].DataURI) && f.Filename.Equal(previous[i].Filename) && f.Title.Equal(previous[i].Title) {
-			id = prior.Attachments.Elements()[i].(types.Object).Attributes()["id"].(types.String).ValueString()
-		}
 		item := map[string]any{}
-		if id != "" {
+		if id := ids[i]; id != "" {
 			if !existing[id] {
 				return nil, nil, fmt.Errorf("attachment %s is missing from this message or was listed twice", id)
 			}
@@ -201,4 +325,59 @@ func messageUploads(ctx context.Context, items types.List, prior *messageFields,
 		metadata = append(metadata, item)
 	}
 	return parts, metadata, nil
+}
+
+// The file inputs are local. Only bind them to a returned attachment list
+// after checking every retained ID and each newly assigned upload ID.
+func (e messageEdit) editedFilesMatch(after []messageAttachment, want []map[string]any, reply messageWire) bool {
+	if len(after) != len(want) {
+		return false
+	}
+	before := e.live.Attachments
+	old := make(map[string]messageAttachment, len(before))
+	for _, a := range before {
+		old[a.ID] = a
+	}
+	seen := map[string]bool{}
+	for i, a := range after {
+		if !validSnowflake(a.ID) || seen[a.ID] {
+			return false
+		}
+		seen[a.ID] = true
+		item := want[i]
+		prev, existed := old[a.ID]
+		if id, retained := item["id"].(string); retained {
+			if !existed || id != a.ID || a.Filename != prev.Filename || derefStr(a.Title) != derefStr(prev.Title) {
+				return false
+			}
+		} else {
+			part := e.files[item["id"].(int)]
+			if existed || a.Filename != part.Name || a.Size != 0 && a.Size != int64(len(part.Content)) {
+				return false
+			}
+			// A same-name attachment may have replaced our upload between
+			// the edit and the confirming GET.
+			if reply.ID != "" && (len(reply.Attachments) != len(want) || reply.Attachments[i].ID != a.ID) {
+				return false
+			}
+		}
+		if title, ok := item["title"]; ok && title != derefStr(a.Title) {
+			return false
+		}
+		if desc, ok := item["description"]; ok {
+			if desc != derefStr(a.Description) && (desc != nil || derefStr(a.Description) != "") {
+				return false
+			}
+		} else if existed && derefStr(a.Description) != derefStr(prev.Description) {
+			return false
+		}
+		if spoiler, ok := item["is_spoiler"]; ok {
+			if spoiler != (a.Flags&(1<<3) != 0) {
+				return false
+			}
+		} else if existed && (a.Flags^prev.Flags)&(1<<3) != 0 {
+			return false
+		}
+	}
+	return true
 }
