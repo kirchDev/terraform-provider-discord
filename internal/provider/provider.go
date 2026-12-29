@@ -183,7 +183,9 @@ func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resourc
 		NewMemberRoleResource,
 		NewMemberRolesResource,
 		NewMemberFlagsResource,
+		NewMemberTimeoutResource,
 		NewGuildBanResource,
+		NewGuildIncidentActionsResource,
 		NewAutoModerationRuleResource,
 
 		// Messages
