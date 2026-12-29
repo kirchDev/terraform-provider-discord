@@ -195,6 +195,7 @@ func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resourc
 
 		// Invites and webhooks
 		NewInviteResource,
+		NewInviteTargetUserResource,
 		NewWebhookResource,
 
 		// Events and stages
@@ -272,6 +273,9 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 
 		// Invites and webhooks
 		NewInviteDataSource,
+		NewChannelInvitesDataSource,
+		NewGuildInvitesDataSource,
+		NewInviteTargetUsersDataSource,
 		NewWebhookDataSource,
 		NewChannelWebhooksDataSource,
 		NewGuildWebhooksDataSource,
