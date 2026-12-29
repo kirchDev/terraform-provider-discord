@@ -3,12 +3,12 @@
 page_title: "discord_media_channel Resource - discord"
 subcategory: ""
 description: |-
-  Manages a media channel in a Discord guild.
+  Manages a media channel (GUILD_MEDIA) and its post settings. Discord accepts nsfw on a subsequent update, so the provider applies that setting immediately after creation. Import with the channel ID. When adopting existing tags, add keys without changing their order or names, then apply before editing them.
 ---
 
 # discord_media_channel (Resource)
 
-Manages a media channel in a Discord guild.
+Manages a media channel (`GUILD_MEDIA`) and its post settings. Discord accepts `nsfw` on a subsequent update, so the provider applies that setting immediately after creation. Import with the channel ID. When adopting existing tags, add keys without changing their order or names, then apply before editing them.
 
 ## Example Usage
 
@@ -19,6 +19,14 @@ resource "discord_media_channel" "gallery" {
   category                           = "234567890123456789"
   topic                              = "Share your media here."
   default_thread_rate_limit_per_user = 10
+  rate_limit_per_user                = 30
+  default_auto_archive_duration      = 1440
+  hide_media_download_options        = true
+  default_reaction_emoji_name        = "❤️"
+  available_tags = [
+    { key = "photo", name = "Photos", emoji_name = "📷" },
+    { key = "film", name = "Video" },
+  ]
 }
 ```
 
@@ -32,17 +40,46 @@ resource "discord_media_channel" "gallery" {
 
 ### Optional
 
-- `category` (String) Snowflake ID of the parent category channel.
-- `default_thread_rate_limit_per_user` (Number) Initial slowmode (in seconds) for newly created threads in the channel.
+- `available_tags` (Attributes List) Up to 20 tags that can be applied to posts in this channel. To remove all tags, configure an empty list. Each tag carries a caller-chosen `key` that identifies it across applies. (see [below for nested schema](#nestedatt--available_tags))
+- `category` (String) Snowflake ID of the parent category.
+- `default_auto_archive_duration` (Number) Default minutes of inactivity before posts are archived (60, 1440, 4320 or 10080).
+- `default_reaction_emoji_id` (String) Snowflake ID of the default reaction emoji (custom emoji).
+- `default_reaction_emoji_name` (String) Unicode emoji used as the default reaction.
+- `default_sort_order` (Number) Default sort order of posts (`0` latest activity, `1` creation date).
+- `default_thread_rate_limit_per_user` (Number) Initial slowmode for new threads or posts in seconds (0–21600). Changing this leaves existing threads unchanged.
+- `hide_media_download_options` (Boolean) Hide embedded media download options (`HIDE_MEDIA_DOWNLOAD_OPTIONS`). This is a presentation setting, not access control.
+- `is_spoiler_channel` (Boolean) Require users to opt in to view the channel (`IS_SPOILER_CHANNEL`). Conflicts with `nsfw = true`. Omit to leave the flag unmanaged.
 - `nsfw` (Boolean) Whether the channel is age-restricted.
 - `permissions` (Attributes) The channel's permission overwrites, exhaustively: when set, any live overwrite not declared here is removed on apply and reported as drift on plan. Omit to leave overwrites unmanaged. Neutral overwrites (no allow or deny) can't be declared, so any that exist live are removed on apply. Don't combine with `discord_channel_permission` on the same channel. Unlike `discord_channel_permission`, `allow`/`deny` here are sets of permission keys; use `allow_bits`/`deny_bits` for decimal strings. (see [below for nested schema](#nestedatt--permissions))
 - `position` (Number) Sorting position of the channel.
-- `sync_perms_with_category` (Boolean) When true, the channel's permission overwrites are synced to its parent category on create/update. Conflicts with explicit `discord_channel_permission` overwrites on the same channel.
-- `topic` (String) Channel topic.
+- `rate_limit_per_user` (Number) Seconds between messages or new posts by the same user (0–21600). Set to 0 to disable slowmode.
+- `require_tag` (Boolean) Require at least one tag when creating a post (`REQUIRE_TAG`). Leave unset to keep Discord's value. When enabled, `discord_forum_post` must include at least one tag.
+- `sync_perms_with_category` (Boolean) When true, the channel's permission overwrites are synced to its parent category on create/update.
+- `topic` (String) Post guidelines (the channel topic, up to 4096 characters).
 
 ### Read-Only
 
+- `flags` (Number) Raw [channel flags](https://docs.discord.com/developers/resources/channel#channel-object-channel-flags). Only explicitly configured flags are changed.
 - `id` (String) Snowflake ID of the channel.
+
+<a id="nestedatt--available_tags"></a>
+### Nested Schema for `available_tags`
+
+Required:
+
+- `key` (String) Stable, caller-chosen key identifying this tag across applies. It is never sent to Discord — it is what lets the provider keep the id Discord assigned when the tag is renamed, re-emojied, toggled `moderated`, reordered, or has siblings inserted around it, so posts keep the tag. Changing a key retires that tag and creates a new one with a fresh id, which strips it from every post that carried it.
+- `name` (String) Tag name.
+
+Optional:
+
+- `emoji_id` (String) Snowflake ID of the tag's custom emoji.
+- `emoji_name` (String) Unicode emoji for the tag.
+- `moderated` (Boolean) Whether only moderators can apply the tag.
+
+Read-Only:
+
+- `id` (String) Snowflake ID of the tag, assigned by Discord.
+
 
 <a id="nestedatt--permissions"></a>
 ### Nested Schema for `permissions`

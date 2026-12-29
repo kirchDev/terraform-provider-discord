@@ -65,7 +65,7 @@ func (r *channelOrderResource) Schema(_ context.Context, _ resource.SchemaReques
 			"per category (its children) and one without `parent_id` for the top level (categories and uncategorised " +
 			"channels). Only the listed channels are touched: they are ordered **relative to one another** in the slots " +
 			"they already hold, so a sibling you do not list — a channel made in the Discord client, a bot-managed " +
-			"one — keeps its own.",
+			"one — keeps its own. Discord [omits channels the bot cannot view](https://docs.discord.com/developers/resources/channel#channel-object-obfuscated-channels). Grant `VIEW_CHANNEL` on all siblings before ordering or importing them.",
 		Attributes: map[string]schema.Attribute{
 			"server_id": schema.StringAttribute{
 				MarkdownDescription: "Snowflake ID of the guild.",
@@ -119,7 +119,7 @@ func (r *channelOrderResource) apply(ctx context.Context, m *channelOrderResourc
 			// A channel that is not there holds no slot to reuse and occupies none
 			// to route around, so it would silently become a shortfall for the
 			// position arithmetic to invent a slot for.
-			return fmt.Errorf("no channel %s in this server — channel_ids may only list channels that exist", id)
+			return fmt.Errorf("no channel %s visible in this server. Check that the channel exists and the bot has VIEW_CHANNEL", id)
 		}
 	}
 	listed := listedSet(ids)
@@ -260,7 +260,9 @@ func (r *channelOrderResource) readInto(ctx context.Context, m *channelOrderReso
 	var ordered []string
 	var stateIDs []string
 	if !m.ChannelIDs.IsNull() && !m.ChannelIDs.IsUnknown() {
-		_ = m.ChannelIDs.ElementsAs(ctx, &stateIDs, false)
+		if d := m.ChannelIDs.ElementsAs(ctx, &stateIDs, false); d.HasError() {
+			return fmt.Errorf("reading channel_ids: %v", d.Errors())
+		}
 	}
 
 	if len(stateIDs) == 0 {
@@ -279,13 +281,24 @@ func (r *channelOrderResource) readInto(ctx context.Context, m *channelOrderReso
 			ordered = append(ordered, c.ID)
 		}
 	} else {
-		// Refresh: reorder the managed channels by their live position; drop any
-		// that no longer exist.
+		// GET /guilds/{id}/channels omits channels without VIEW_CHANNEL.
+		// Distinguish an unavailable channel from a confirmed deletion.
 		existing := make([]string, 0, len(stateIDs))
 		for _, id := range stateIDs {
-			if _, ok := posByID[id]; ok {
-				existing = append(existing, id)
+			if _, ok := posByID[id]; !ok {
+				c, err := readChannel(ctx, r.client, id)
+				if notFound(err) {
+					continue
+				}
+				if err != nil {
+					return fmt.Errorf("channel %s is missing from this guild's channel list. Check VIEW_CHANNEL: %w", id, err)
+				}
+				if c.ID != id || c.GuildID == nil || *c.GuildID != m.ServerID.ValueString() {
+					return fmt.Errorf("channel %s is not in this guild", id)
+				}
+				posByID[id] = c.Position
 			}
+			existing = append(existing, id)
 		}
 		sort.SliceStable(existing, func(i, j int) bool { return posByID[existing[i]] < posByID[existing[j]] })
 		ordered = existing

@@ -61,22 +61,26 @@ resource "discord_forum_channel" "help" {
 
 ### Optional
 
-- `available_tags` (Attributes List) Tags that can be applied to posts in the forum. Each tag carries a caller-chosen `key` that identifies it across applies. (see [below for nested schema](#nestedatt--available_tags))
+- `available_tags` (Attributes List) Up to 20 tags that can be applied to posts in this channel. To remove all tags, configure an empty list. Each tag carries a caller-chosen `key` that identifies it across applies. (see [below for nested schema](#nestedatt--available_tags))
 - `category` (String) Snowflake ID of the parent category.
+- `default_auto_archive_duration` (Number) Default minutes of inactivity before posts are archived (60, 1440, 4320 or 10080).
 - `default_forum_layout` (Number) Default layout (`0` not set, `1` list, `2` gallery).
 - `default_reaction_emoji_id` (String) Snowflake ID of the default reaction emoji (custom emoji).
 - `default_reaction_emoji_name` (String) Unicode emoji used as the default reaction.
 - `default_sort_order` (Number) Default sort order of posts (`0` latest activity, `1` creation date).
-- `default_thread_rate_limit_per_user` (Number) Default slowmode (seconds) for new posts in the forum.
+- `default_thread_rate_limit_per_user` (Number) Initial slowmode for new threads or posts in seconds (0–21600). Changing this leaves existing threads unchanged.
+- `is_spoiler_channel` (Boolean) Require users to opt in to view the channel (`IS_SPOILER_CHANNEL`). Conflicts with `nsfw = true`. Omit to leave the flag unmanaged.
 - `nsfw` (Boolean) Whether the channel is age-restricted.
 - `permissions` (Attributes) The channel's permission overwrites, exhaustively: when set, any live overwrite not declared here is removed on apply and reported as drift on plan. Omit to leave overwrites unmanaged. Neutral overwrites (no allow or deny) can't be declared, so any that exist live are removed on apply. Don't combine with `discord_channel_permission` on the same channel. Unlike `discord_channel_permission`, `allow`/`deny` here are sets of permission keys; use `allow_bits`/`deny_bits` for decimal strings. (see [below for nested schema](#nestedatt--permissions))
 - `position` (Number) Sorting position of the channel.
-- `require_tag` (Boolean) Whether a post created in the forum must carry at least one tag (the `REQUIRE_TAG` channel flag). Only that bit of the channel's `flags` is written; every other flag is left as Discord has it. Omit it to leave the setting unmanaged — it is still read, so a toggle made by hand in the Discord client shows up as drift once you set it. While it is `true`, a `discord_forum_post` into this forum must set at least one entry in `tags`, or Discord rejects the create.
+- `rate_limit_per_user` (Number) Seconds between messages or new posts by the same user (0–21600). Set to 0 to disable slowmode.
+- `require_tag` (Boolean) Require at least one tag when creating a post (`REQUIRE_TAG`). Leave unset to keep Discord's value. When enabled, `discord_forum_post` must include at least one tag.
 - `sync_perms_with_category` (Boolean) When true, the channel's permission overwrites are synced to its parent category on create/update.
-- `topic` (String) Forum guidelines (the channel topic).
+- `topic` (String) Post guidelines (the channel topic, up to 4096 characters).
 
 ### Read-Only
 
+- `flags` (Number) Raw [channel flags](https://docs.discord.com/developers/resources/channel#channel-object-channel-flags). Only explicitly configured flags are changed.
 - `id` (String) Snowflake ID of the channel.
 
 <a id="nestedatt--available_tags"></a>

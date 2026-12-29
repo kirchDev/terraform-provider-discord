@@ -35,6 +35,7 @@ resource "discord_category_channel" "general" {
 
 ### Read-Only
 
+- `flags` (Number) Raw [channel flags](https://docs.discord.com/developers/resources/channel#channel-object-channel-flags). Only explicitly configured flags are changed.
 - `id` (String) Snowflake ID of the channel.
 
 <a id="nestedatt--permissions"></a>

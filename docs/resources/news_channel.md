@@ -33,6 +33,8 @@ resource "discord_news_channel" "announcements" {
 
 - `category` (String) Snowflake ID of the parent category channel.
 - `default_auto_archive_duration` (Number) Default minutes of inactivity before threads in this channel are archived (60, 1440, 4320 or 10080).
+- `default_thread_rate_limit_per_user` (Number) Initial slowmode for new threads or posts in seconds (0–21600). Changing this leaves existing threads unchanged. Discord only accepts this field at creation on announcement channels. **Changing it replaces the channel and loses its messages.**
+- `is_spoiler_channel` (Boolean) Require users to opt in to view the channel (`IS_SPOILER_CHANNEL`). Conflicts with `nsfw = true`. Omit to leave the flag unmanaged.
 - `nsfw` (Boolean) Whether the channel is age-restricted.
 - `permissions` (Attributes) The channel's permission overwrites, exhaustively: when set, any live overwrite not declared here is removed on apply and reported as drift on plan. Omit to leave overwrites unmanaged. Neutral overwrites (no allow or deny) can't be declared, so any that exist live are removed on apply. Don't combine with `discord_channel_permission` on the same channel. Unlike `discord_channel_permission`, `allow`/`deny` here are sets of permission keys; use `allow_bits`/`deny_bits` for decimal strings. (see [below for nested schema](#nestedatt--permissions))
 - `position` (Number) Sorting position of the channel.
@@ -41,6 +43,7 @@ resource "discord_news_channel" "announcements" {
 
 ### Read-Only
 
+- `flags` (Number) Raw [channel flags](https://docs.discord.com/developers/resources/channel#channel-object-channel-flags). Only explicitly configured flags are changed.
 - `id` (String) Snowflake ID of the channel.
 
 <a id="nestedatt--permissions"></a>

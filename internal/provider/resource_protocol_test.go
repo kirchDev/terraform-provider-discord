@@ -1,11 +1,32 @@
 package provider
 
 import (
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 )
+
+// The protocol initializes framework-owned private state just as Terraform
+// does. These checks do not run a CLI or contact a remote API.
+func providerProtocol(t *testing.T, handler http.HandlerFunc) tfprotov6.ProviderServer {
+	t.Helper()
+	srv := mockProviderAPI(t, handler)
+	provider, err := testAccProtoV6ProviderFactories()["discord"]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configured, err := provider.ConfigureProvider(t.Context(), &tfprotov6.ConfigureProviderRequest{
+		TerraformVersion: "1.10.0", Config: protocolValue(fmt.Sprintf(`{"token":"test","endpoint":%q,"audit_log_reason":""}`, srv.URL)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProtocolErrors(t, configured.Diagnostics, "")
+	return provider
+}
 
 func protocolValue(raw string) *tfprotov6.DynamicValue {
 	return &tfprotov6.DynamicValue{JSON: []byte(raw)}
