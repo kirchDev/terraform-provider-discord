@@ -1,0 +1,96 @@
+package provider
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/kirchDev/terraform-provider-discord/internal/client"
+)
+
+// Small GET-only data sources share configuration and state handling. Each
+// lookup defines its own schema and decodes only the documented response fields.
+type lookupDataSource struct {
+	name        string
+	description string
+	attributes  map[string]schema.Attribute
+	read        func(context.Context, *client.Client, lookupFields) error
+	client      *client.Client
+}
+
+type lookupFields map[string]attr.Value
+
+func (v lookupFields) text(name string) string { return v[name].(types.String).ValueString() }
+
+func (d *lookupDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_" + d.name
+}
+
+func (d *lookupDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = schema.Schema{MarkdownDescription: d.description, Attributes: d.attributes}
+}
+
+func (d *lookupDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	if req.ProviderData == nil {
+		return
+	}
+	c, ok := req.ProviderData.(*client.Client)
+	if !ok {
+		resp.Diagnostics.AddError("Unexpected Data Source Configure Type", fmt.Sprintf("Expected *client.Client, got: %T.", req.ProviderData))
+		return
+	}
+	d.client = c
+}
+
+func (d *lookupDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	var config types.Object
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	fields := lookupFields(config.Attributes())
+	if err := d.read(ctx, d.client, fields); err != nil {
+		resp.Diagnostics.AddError("Unable to read discord_"+d.name, err.Error())
+		return
+	}
+	state, diags := types.ObjectValue(config.AttributeTypes(ctx), fields)
+	resp.Diagnostics.Append(diags...)
+	if !resp.Diagnostics.HasError() {
+		resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+	}
+}
+
+func lookupID(what string) schema.StringAttribute {
+	return schema.StringAttribute{Required: true, MarkdownDescription: "Snowflake ID of the " + what + ".", Validators: []validator.String{snowflakeValidator{}}}
+}
+
+func validSnowflake(id string) bool {
+	n, err := strconv.ParseUint(id, 10, 64)
+	return err == nil && n != 0 && strconv.FormatUint(n, 10) == id
+}
+
+type snowflakeValidator struct{ allowMe bool }
+
+func (v snowflakeValidator) Description(context.Context) string {
+	if v.allowMe {
+		return "A non-zero decimal Discord user ID or @me for the current bot."
+	}
+	return "A non-zero decimal Discord snowflake ID."
+}
+func (v snowflakeValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+func (v snowflakeValidator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if v.allowMe && req.ConfigValue.ValueString() == "@me" {
+		return
+	}
+	if known(req.ConfigValue) && !validSnowflake(req.ConfigValue.ValueString()) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid Discord ID", v.Description(ctx))
+	}
+}

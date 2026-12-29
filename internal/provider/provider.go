@@ -127,64 +127,103 @@ func (p *DiscordProvider) Configure(ctx context.Context, req provider.ConfigureR
 
 func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
+		// Guilds
 		NewManagedServerResource,
+		NewGuildTemplateResource,
+		NewGuildWidgetResource,
+		NewWelcomeScreenResource,
+		NewServerOnboardingResource,
+		NewMemberVerificationResource,
+
+		// Roles and permissions
 		NewRoleResource,
 		NewRoleEveryoneResource,
 		NewRoleOrderResource,
+		NewChannelPermissionResource,
+
+		// Channels
 		NewCategoryChannelResource,
 		NewTextChannelResource,
 		NewVoiceChannelResource,
 		NewNewsChannelResource,
 		NewStageChannelResource,
 		NewForumChannelResource,
-		NewForumPostResource,
-		NewMessageResource,
 		NewMediaChannelResource,
-		NewChannelPermissionResource,
 		NewChannelOrderResource,
-		NewMemberRolesResource,
-		NewMemberRoleResource,
+
+		// Threads and posts
+		NewThreadResource,
+		NewForumPostResource,
+
+		// Members and moderation
 		NewMemberNicknameResource,
+		NewMemberRoleResource,
+		NewMemberRolesResource,
+		NewGuildBanResource,
+		NewAutoModerationRuleResource,
+
+		// Messages
+		NewMessageResource,
+
+		// Invites and webhooks
 		NewInviteResource,
 		NewWebhookResource,
+
+		// Events and stages
+		NewScheduledEventResource,
 		NewStageInstanceResource,
-		NewGuildTemplateResource,
-		NewThreadResource,
+
+		// Guild assets
 		NewEmojiResource,
-		NewApplicationEmojiResource,
 		NewStickerResource,
 		NewSoundboardSoundResource,
-		NewScheduledEventResource,
-		NewAutoModerationRuleResource,
-		NewGuildBanResource,
-		NewWelcomeScreenResource,
-		NewServerOnboardingResource,
-		NewMemberVerificationResource,
-		NewGuildWidgetResource,
+
+		// Applications
 		NewApplicationCommandResource,
+		NewApplicationEmojiResource,
 	}
 }
 
 func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
-		NewPermissionDataSource,
-		NewColorDataSource,
-		NewApplicationDataSource,
-		NewWebhookDataSource,
-		NewEmojiDataSource,
-		NewApplicationCommandDataSource,
-		NewRolesDataSource,
-		NewChannelsDataSource,
-		NewEmojisDataSource,
-		NewBansDataSource,
-		NewMembersDataSource,
+		// Guilds
 		NewServerDataSource,
+
+		// Roles and permissions
 		NewRoleDataSource,
-		NewMemberDataSource,
-		NewUserDataSource,
+		NewRolesDataSource,
+		NewRoleMemberCountsDataSource,
+		NewPermissionDataSource,
+		NewGuildMemberPermissionsDataSource,
+		NewGuildRolePermissionsDataSource,
+		NewChannelMemberPermissionsDataSource,
+		NewChannelRolePermissionsDataSource,
+
+		// Channels
 		NewChannelDataSource,
+		NewChannelsDataSource,
+
+		// Members and moderation
+		NewUserDataSource,
+		NewMemberDataSource,
+		NewMembersDataSource,
+		NewBansDataSource,
+
+		// Invites and webhooks
+		NewInviteDataSource,
+		NewWebhookDataSource,
+
+		// Guild assets
+		NewEmojiDataSource,
+		NewEmojisDataSource,
+
+		// Applications
+		NewApplicationDataSource,
+		NewApplicationCommandDataSource,
+
+		// Local helpers
+		NewColorDataSource,
 		NewLocalImageDataSource,
 		NewLocalFileDataSource,
-		NewInviteDataSource,
 	}
 }

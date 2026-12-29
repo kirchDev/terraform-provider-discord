@@ -64,3 +64,19 @@ func TestPermissionOr(t *testing.T) {
 		t.Errorf("view_channel|send_messages = %s, want 3072", acc.String())
 	}
 }
+
+func TestDiscordPermissionAliases(t *testing.T) {
+	for alias, shift := range map[string]uint{"manage_guild_expressions": 30, "send_messages_in_threads": 38, "use_embedded_activities": 39, "view_creator_monetization_analytics": 41, "create_guild_expressions": 43} {
+		want := uint64(1) << shift
+		if bit, ok := permissionBit(alias); !ok || bit.Uint64() != want {
+			t.Errorf("%s: wrong permission bit", alias)
+		}
+		bits, err := keysToBits([]string{alias})
+		if err != nil || bits != want {
+			t.Errorf("%s: wrong overwrite bit: %d %v", alias, bits, err)
+		}
+		if got := bitsToKeys(want); len(got) != 1 || got[0] != permissionAliases[alias] {
+			t.Errorf("changed stored spelling for %s: %v", alias, got)
+		}
+	}
+}

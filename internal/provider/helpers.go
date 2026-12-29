@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/kirchDev/terraform-provider-discord/internal/client"
@@ -137,3 +138,6 @@ func findInList[T any](ctx context.Context, c *client.Client, path, id string, i
 	}
 	return nil, errNotInCollection
 }
+
+// known reports whether an attribute has a concrete value, including false and zero.
+func known(v attr.Value) bool { return v != nil && !v.IsNull() && !v.IsUnknown() }
