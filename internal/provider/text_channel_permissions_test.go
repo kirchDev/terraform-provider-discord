@@ -282,7 +282,7 @@ func TestAccTextChannelPermissions_Validation(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			resource.UnitTest(t, resource.TestCase{
+			resource.Test(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
 				Steps: []resource.TestStep{{
 					Config:      permsCfg(c.cfg),
