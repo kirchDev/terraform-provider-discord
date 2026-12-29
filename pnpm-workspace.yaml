@@ -28,3 +28,7 @@ strictPeerDependencies: false
 
 # Use pnpm's isolated node_modules linker layout.
 nodeLinker: isolated
+
+permissions:
+  taze:
+    skills: false

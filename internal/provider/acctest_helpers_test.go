@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,30 @@ func testAccProtoV6ProviderFactories() map[string]func() (tfprotov6.ProviderServ
 	return map[string]func() (tfprotov6.ProviderServer, error){
 		"discord": providerserver.NewProtocol6WithError(New("test")()),
 	}
+}
+
+// The harness reattaches the in-process provider at the address each CLI
+// uses for a bare "discord" provider. Never override an explicit CLI path.
+func configureMockCLI(t *testing.T) {
+	t.Helper()
+	bin := os.Getenv("TF_ACC_TERRAFORM_PATH")
+	if bin == "" {
+		for _, candidate := range []string{"tofu", "terraform"} {
+			if resolved, err := exec.LookPath(candidate); err == nil {
+				bin = resolved
+				t.Setenv("TF_ACC_TERRAFORM_PATH", bin)
+				break
+			}
+		}
+	}
+	if os.Getenv("TF_ACC_PROVIDER_HOST") == "" {
+		if strings.HasPrefix(strings.ToLower(filepath.Base(bin)), "tofu") {
+			t.Setenv("TF_ACC_PROVIDER_HOST", "registry.opentofu.org")
+		} else {
+			t.Setenv("TF_ACC_PROVIDER_HOST", "registry.terraform.io")
+		}
+	}
+	t.Setenv("TF_ACC_PROVIDER_NAMESPACE", "hashicorp")
 }
 
 // mockDiscord is an in-memory stand-in for the slice of the Discord REST API the
@@ -81,17 +106,7 @@ func newMockDiscord(t *testing.T) *mockDiscord {
 	t.Setenv("DISCORD_ENDPOINT", m.url)
 	t.Setenv("DISCORD_TOKEN", "test")
 
-	// The harness reattaches the provider under the address tofu resolves a bare
-	// "discord" to; the framework otherwise defaults to a registry.terraform.io
-	// address tofu rejects.
-	t.Setenv("TF_ACC_PROVIDER_HOST", "registry.opentofu.org")
-	t.Setenv("TF_ACC_PROVIDER_NAMESPACE", "hashicorp")
-
-	if os.Getenv("TF_ACC_TERRAFORM_PATH") == "" {
-		if tofu, err := exec.LookPath("tofu"); err == nil {
-			t.Setenv("TF_ACC_TERRAFORM_PATH", tofu)
-		}
-	}
+	configureMockCLI(t)
 	return m
 }
 
