@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -52,6 +53,13 @@ func (m onboardingIdentityModifier) MarkdownDescription(ctx context.Context) str
 }
 
 func (onboardingIdentityModifier) PlanModifyList(ctx context.Context, req planmodifier.ListRequest, resp *planmodifier.ListResponse) {
+	// With -refresh=false the prior tree can reach planning without a Read.
+	// Check it even when the caller leaves prompts unmanaged.
+	priorPrompts, err := onboardingPrior(ctx, req.StateValue)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to plan onboarding", err.Error())
+		return
+	}
 	// A null plan is a destroy; an unknown or absent config means the tree is
 	// wholly computed and there are no keys to resolve against.
 	if req.PlanValue.IsNull() || req.PlanValue.IsUnknown() {
@@ -66,11 +74,7 @@ func (onboardingIdentityModifier) PlanModifyList(ctx context.Context, req planmo
 		resp.Diagnostics.Append(d...)
 		return
 	}
-	priorPrompts := onboardingModelsFromList(ctx, req.StateValue, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	matches, d := matchPrior(cfg, priorPrompts, promptFields)
+	matches, d := matchOnboarding(cfg, priorPrompts, promptFields)
 	resp.Diagnostics.Append(d...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -131,7 +135,7 @@ func planOptions(ctx context.Context, cfgList, priorList types.List) (types.List
 	if diags.HasError() {
 		return types.ListNull(optType), diags
 	}
-	matches, d := matchPrior(cfg, priorOptions, optionFields)
+	matches, d := matchOnboarding(cfg, priorOptions, optionFields)
 	diags.Append(d...)
 	if diags.HasError() {
 		return types.ListNull(optType), diags
@@ -191,6 +195,42 @@ var optionFields = identityFields[onboardingOptionModel]{
 	title:  func(o onboardingOptionModel) types.String { return o.Title },
 }
 
+// Key matches are independent of titles, flags and role/channel IDs. Only
+// positional adoption on import needs a known title and an unclaimed ID.
+func matchOnboarding[T any](cfg, prior []T, f identityFields[T]) ([]*T, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	unknownKey := false
+	for _, c := range cfg {
+		if f.key(c).IsUnknown() {
+			unknownKey = true
+		} else if _, ok := stableKey(f.key(c)); !ok {
+			diags.AddError("Empty onboarding "+f.noun+" key", "Set a non-empty, unique key for each "+f.noun+" so its Discord ID can be preserved.")
+		}
+	}
+
+	canAdopt := func(i int) bool {
+		// An unresolved key could match a different entry, or claim this
+		// imported snowflake from elsewhere in the list at apply.
+		if f.key(cfg[i]).IsUnknown() {
+			return false
+		}
+		if _, named := stableKey(f.key(prior[i])); named && unknownKey {
+			return false
+		}
+		for j := range prior {
+			if j != i && f.title(prior[j]).Equal(f.title(prior[i])) {
+				diags.AddError("Ambiguous onboarding "+f.noun,
+					"More than one "+f.noun+" has the title "+strconv.Quote(f.title(prior[i]).ValueString())+". Use the Discord IDs from state as keys. Give the entries distinct titles before introducing new keys.")
+				return false
+			}
+		}
+		return !f.title(cfg[i]).IsUnknown()
+	}
+	matches, d := matchPriorWithAdoption(cfg, prior, f, canAdopt)
+	diags.Append(d...)
+	return matches, diags
+}
+
 // matchPrior pairs each configured element with the prior element whose identity
 // it continues, returning nil where there is none. Two passes, because a key
 // match at any config index outranks a positional one anywhere:
@@ -212,6 +252,10 @@ var optionFields = identityFields[onboardingOptionModel]{
 // apply would otherwise hand each new key the wrong id — the same silent
 // corruption, reached through the migration instead of an insert.
 func matchPrior[T any](cfg, prior []T, f identityFields[T]) ([]*T, diag.Diagnostics) {
+	return matchPriorWithAdoption(cfg, prior, f, nil)
+}
+
+func matchPriorWithAdoption[T any](cfg, prior []T, f identityFields[T], canAdopt func(int) bool) ([]*T, diag.Diagnostics) {
 	var diags diag.Diagnostics
 	out := make([]*T, len(cfg))
 	claimed := make([]bool, len(prior))
@@ -236,7 +280,7 @@ func matchPrior[T any](cfg, prior []T, f identityFields[T]) ([]*T, diag.Diagnost
 		if out[i] != nil || i >= len(prior) || claimed[i] {
 			continue
 		}
-		if !adoptableByPosition(f.key(prior[i]), f.id(prior[i])) {
+		if !adoptableByPosition(f.key(prior[i]), f.id(prior[i])) || (canAdopt != nil && !canAdopt(i)) {
 			continue
 		}
 		if was, now := f.title(prior[i]).ValueString(), f.title(cfg[i]).ValueString(); was != now {
@@ -323,13 +367,45 @@ func resolveSet(cfg, prior types.Set) types.Set {
 	return prior
 }
 
-func onboardingModelsFromList(ctx context.Context, list types.List, diags *diag.Diagnostics) []onboardingPromptModel {
+const onboardingStateRecovery = "Back up state securely. Verify the workspace, resource address, guild ID and the prompt and option IDs in Discord. If needed, re-import only this resource by guild ID and review a fresh plan."
+
+// A legacy refresh could copy the next sibling's key onto an external
+// insertion. Neither the order nor a title tells us which ID owns that key.
+func onboardingPrior(ctx context.Context, list types.List) ([]onboardingPromptModel, error) {
 	if list.IsNull() || list.IsUnknown() {
-		return nil
+		return nil, nil
 	}
 	var out []onboardingPromptModel
-	diags.Append(list.ElementsAs(ctx, &out, false)...)
-	return out
+	if d := list.ElementsAs(ctx, &out, false); d.HasError() {
+		return nil, fmt.Errorf("reading the prompt keys already in state")
+	}
+	if err := checkOnboardingKeys(out, promptFields); err != nil {
+		return nil, err
+	}
+	for _, p := range out {
+		var diags diag.Diagnostics
+		options := onboardingOptionModelsFromList(ctx, p.Options, &diags)
+		if diags.HasError() {
+			return nil, fmt.Errorf("reading the option keys already in state")
+		}
+		if err := checkOnboardingKeys(options, optionFields); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func checkOnboardingKeys[T any](items []T, fields identityFields[T]) error {
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		if key, ok := stableKey(fields.key(item)); ok {
+			if seen[key] {
+				return fmt.Errorf("cannot safely match Discord IDs. Duplicate onboarding %s keys in state. %s", fields.noun, onboardingStateRecovery)
+			}
+			seen[key] = true
+		}
+	}
+	return nil
 }
 
 func onboardingOptionModelsFromList(ctx context.Context, list types.List, diags *diag.Diagnostics) []onboardingOptionModel {
@@ -347,10 +423,10 @@ func onboardingOptionModelsFromList(ctx context.Context, list types.List, diags 
 // the value the provider already holds — the plan just applied, or the prior
 // state being refreshed.
 
-// onboardingPromptKeys matches a read-back prompt to the key it was written
+// onboardingPromptKey matches a read-back prompt to the key it was written
 // under: by id first, since ids are stable and a prompt reordered in the Discord
-// UI must still be recognised, then positionally, since a create/update response
-// echoes the order it was sent. Neither matching (an import) falls back to the
+// UI must still be recognised, then by position only for a newly sent
+// entry that has no ID yet. An external insertion or import falls back to the
 // snowflake itself, which is the only stable name available at that point.
 func onboardingPromptKey(wireID string, index int, prior []onboardingPromptModel) (types.String, *onboardingPromptModel) {
 	match := onboardingMatchPrompt(wireID, index, prior)
@@ -368,7 +444,7 @@ func onboardingMatchPrompt(wireID string, index int, prior []onboardingPromptMod
 			return &prior[i]
 		}
 	}
-	if index < len(prior) {
+	if index < len(prior) && !known(prior[index].ID) {
 		return &prior[index]
 	}
 	return nil
@@ -380,9 +456,10 @@ func onboardingOptionKey(wireID string, index int, prior []onboardingOptionModel
 			if _, ok := stableKey(prior[i].Key); ok {
 				return prior[i].Key
 			}
+			return types.StringValue(wireID)
 		}
 	}
-	if index < len(prior) {
+	if index < len(prior) && !known(prior[index].ID) {
 		if _, ok := stableKey(prior[index].Key); ok {
 			return prior[index].Key
 		}
