@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -72,4 +73,27 @@ func (r *applicationSelfResource) ImportState(ctx context.Context, req resource.
 		return
 	}
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+func applicationLocalizations(ctx context.Context, prior types.Map, values map[string]string, diags *diag.Diagnostics) types.Map {
+	// The API can omit an empty dictionary or serialize it as null or {}.
+	if len(values) == 0 {
+		if known(prior) && len(prior.Elements()) == 0 {
+			return prior
+		}
+		return types.MapNull(types.StringType)
+	}
+	result, d := types.MapValueFrom(ctx, types.StringType, values)
+	diags.Append(d...)
+	return result
+}
+
+func checkApplicationLocalizations(diags *diag.Diagnostics, p path.Path, values types.Map, limit int) {
+	for locale, element := range values.Elements() {
+		if element.IsNull() {
+			diags.AddAttributeError(p.AtMapKey(locale), "Invalid localization", "Each configured locale must have a translation.")
+			continue
+		}
+		checkStringLength(diags, p.AtMapKey(locale), element.(types.String), 1, limit)
+	}
 }

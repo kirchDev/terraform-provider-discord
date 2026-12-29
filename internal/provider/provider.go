@@ -294,6 +294,8 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewApplicationDataSource,
 		NewApplicationBotDataSource,
 		NewApplicationCommandDataSource,
+		NewApplicationCommandsDataSource,
+		NewApplicationCommandPermissionsDataSource,
 		NewGatewayDataSource,
 
 		// Local helpers
