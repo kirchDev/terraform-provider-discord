@@ -259,6 +259,8 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewMembersDataSource,
 		NewGuildBanDataSource,
 		NewBansDataSource,
+		NewAutoModerationRuleDataSource,
+		NewAutoModerationRulesDataSource,
 
 		// Messages
 		NewMessageDataSource,

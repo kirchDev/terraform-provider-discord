@@ -10,8 +10,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -66,11 +68,12 @@ type automodTriggerMetaWire struct {
 	RegexPatterns                []string `json:"regex_patterns"`
 	Presets                      []int64  `json:"presets"`
 	AllowList                    []string `json:"allow_list"`
-	MentionTotalLimit            int64    `json:"mention_total_limit"`
+	MentionTotalLimit            *int64   `json:"mention_total_limit"`
 	MentionRaidProtectionEnabled *bool    `json:"mention_raid_protection_enabled,omitempty"`
 }
 
 type automodRuleWire struct {
+	CreatorID       *string                 `json:"creator_id"`
 	ID              string                  `json:"id"`
 	GuildID         string                  `json:"guild_id"`
 	Name            string                  `json:"name"`
@@ -84,6 +87,7 @@ type automodRuleWire struct {
 }
 
 type autoModerationRuleResourceModel struct {
+	CreatorID                    types.String `tfsdk:"creator_id"`
 	ServerID                     types.String `tfsdk:"server_id"`
 	ID                           types.String `tfsdk:"id"`
 	Name                         types.String `tfsdk:"name"`
@@ -107,10 +111,10 @@ func (r *autoModerationRuleResource) Metadata(_ context.Context, req resource.Me
 
 func (r *autoModerationRuleResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	optComputedStrSet := func(desc string) schema.SetAttribute {
-		return schema.SetAttribute{MarkdownDescription: desc, ElementType: types.StringType, Optional: true, Computed: true}
+		return schema.SetAttribute{MarkdownDescription: desc, ElementType: types.StringType, Optional: true, Computed: true, PlanModifiers: []planmodifier.Set{setplanmodifier.UseStateForUnknown()}}
 	}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages an auto-moderation rule in a Discord guild. The `trigger_metadata` fields " +
+		MarkdownDescription: "Manages an auto-moderation rule in a Discord guild. Requires `MANAGE_GUILD`. Timeout actions also require `MODERATE_MEMBERS`. The `trigger_metadata` fields " +
 			"(`keyword_filter`, `regex_patterns`, `presets`, `allow_list`, `mention_total_limit`, " +
 			"`mention_raid_protection_enabled`) apply only to the relevant `trigger_type`.",
 		Attributes: map[string]schema.Attribute{
@@ -124,16 +128,18 @@ func (r *autoModerationRuleResource) Schema(_ context.Context, _ resource.Schema
 				Computed:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
+			"creator_id":          schema.StringAttribute{Computed: true, MarkdownDescription: "ID of the rule creator."},
 			"name":                schema.StringAttribute{MarkdownDescription: "Rule name.", Required: true},
 			"event_type":          schema.Int64Attribute{MarkdownDescription: "Event that triggers the rule (`1` message send, `2` member update).", Required: true, Validators: []validator.Int64{int64OneOf(1, 2)}},
-			"trigger_type":        schema.Int64Attribute{MarkdownDescription: "Trigger type (`1` keyword, `3` spam, `4` keyword preset, `5` mention spam). Changing it replaces the rule.", Required: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()}, Validators: []validator.Int64{int64OneOf(1, 3, 4, 5)}},
+			"trigger_type":        schema.Int64Attribute{MarkdownDescription: "Trigger type (`1` keyword, `3` spam, `4` keyword preset, `5` mention spam, `6` member profile). Profile rules use `event_type = 2`. Changing it replaces the rule.", Required: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()}, Validators: []validator.Int64{int64OneOf(1, 3, 4, 5, 6)}},
 			"enabled":             schema.BoolAttribute{MarkdownDescription: "Whether the rule is enabled.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
-			"keyword_filter":      optComputedStrSet("Substrings to match (trigger type keyword)."),
-			"regex_patterns":      optComputedStrSet("Regular expressions to match (trigger type keyword)."),
-			"allow_list":          optComputedStrSet("Substrings exempt from the trigger."),
-			"presets":             schema.SetAttribute{MarkdownDescription: "Keyword preset ids (`1` profanity, `2` sexual content, `3` slurs).", ElementType: types.Int64Type, Optional: true, Computed: true},
-			"mention_total_limit": schema.Int64Attribute{MarkdownDescription: "Max unique mentions per message (trigger type mention spam).", Optional: true, Computed: true},
+			"keyword_filter":      optComputedStrSet("Up to 1,000 keywords for keyword or member profile rules, each up to 60 characters."),
+			"regex_patterns":      optComputedStrSet("Up to 10 Rust regular expressions for keyword or member profile rules, each up to 260 characters."),
+			"allow_list":          optComputedStrSet("Exempt keywords. Up to 100 for keyword and profile rules or 1,000 for preset rules."),
+			"presets":             schema.SetAttribute{MarkdownDescription: "Keyword preset ids (`1` profanity, `2` sexual content, `3` slurs).", ElementType: types.Int64Type, Optional: true, Computed: true, PlanModifiers: []planmodifier.Set{setplanmodifier.UseStateForUnknown()}},
+			"mention_total_limit": schema.Int64Attribute{MarkdownDescription: "Maximum unique mentions per message (0–50, mention spam only).", Optional: true, Computed: true, Validators: []validator.Int64{int64Between(0, 50)}, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}},
 			"mention_raid_protection_enabled": schema.BoolAttribute{
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
 				MarkdownDescription: "Whether to automatically detect and block mention raids (trigger type `5`, mention spam). " +
 					"Because Discord replaces `trigger_metadata` wholesale on every update, this provider always re-sends the " +
 					"managed value so the setting is never silently cleared.",
@@ -147,9 +153,9 @@ func (r *autoModerationRuleResource) Schema(_ context.Context, _ resource.Schema
 				Required:            true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
-						"type":             schema.Int64Attribute{MarkdownDescription: "Action type (`1` block message, `2` send alert, `3` timeout).", Required: true},
-						"channel_id":       schema.StringAttribute{MarkdownDescription: "Channel to log alerts to (action type send alert).", Optional: true},
-						"duration_seconds": schema.Int64Attribute{MarkdownDescription: "Timeout duration in seconds (action type timeout).", Optional: true},
+						"type":             schema.Int64Attribute{MarkdownDescription: "Action type (`1` block message, `2` send alert, `3` timeout, `4` block member interaction for profile rules).", Required: true, Validators: []validator.Int64{int64OneOf(1, 2, 3, 4)}},
+						"channel_id":       schema.StringAttribute{MarkdownDescription: "Channel to log alerts to (action type send alert).", Optional: true, Validators: []validator.String{snowflakeValidator{}}},
+						"duration_seconds": schema.Int64Attribute{MarkdownDescription: "Timeout duration in seconds, up to 2,419,200 (4 weeks).", Optional: true, Validators: []validator.Int64{int64Between(0, 2419200)}},
 						"custom_message":   schema.StringAttribute{MarkdownDescription: "Custom message shown when a message is blocked.", Optional: true},
 					},
 				},
@@ -212,6 +218,26 @@ func (r *autoModerationRuleResource) body(ctx context.Context, m *autoModeration
 	}
 	if v := m.MentionRaidProtectionEnabled; !v.IsNull() && !v.IsUnknown() {
 		meta["mention_raid_protection_enabled"] = v.ValueBool()
+	}
+	// Discord replaces this object wholesale. Keep only the fields supported
+	// by this trigger, including explicit empty arrays used to clear filters.
+	switch m.TriggerType.ValueInt64() {
+	case 1, 6:
+		delete(meta, "presets")
+		delete(meta, "mention_total_limit")
+		delete(meta, "mention_raid_protection_enabled")
+	case 4:
+		delete(meta, "keyword_filter")
+		delete(meta, "regex_patterns")
+		delete(meta, "mention_total_limit")
+		delete(meta, "mention_raid_protection_enabled")
+	case 5:
+		delete(meta, "keyword_filter")
+		delete(meta, "regex_patterns")
+		delete(meta, "allow_list")
+		delete(meta, "presets")
+	default:
+		clear(meta)
 	}
 	if len(meta) > 0 {
 		body["trigger_metadata"] = meta
@@ -346,7 +372,13 @@ func (r *autoModerationRuleResource) readInto(ctx context.Context, m *autoModera
 	if err := r.client.Get(ctx, r.rulesPath(m)+"/"+m.ID.ValueString(), &a); err != nil {
 		return err
 	}
+	return a.state(ctx, m)
+}
+
+func (a automodRuleWire) state(ctx context.Context, m *autoModerationRuleResourceModel) error {
+	m.ID = types.StringValue(a.ID)
 	m.ServerID = types.StringValue(a.GuildID)
+	m.CreatorID = types.StringPointerValue(a.CreatorID)
 	m.Name = types.StringValue(a.Name)
 	m.EventType = types.Int64Value(a.EventType)
 	m.TriggerType = types.Int64Value(a.TriggerType)
@@ -370,7 +402,7 @@ func (r *autoModerationRuleResource) readInto(ctx context.Context, m *autoModera
 		return fmt.Errorf("building presets state")
 	}
 	m.Presets = presets
-	m.MentionTotalLimit = types.Int64Value(tm.MentionTotalLimit)
+	m.MentionTotalLimit = types.Int64PointerValue(tm.MentionTotalLimit)
 	// A nil pointer (field absent for non-mention-spam rules) maps to null, so
 	// the value is not echoed back into trigger_metadata where it does not apply.
 	m.MentionRaidProtectionEnabled = types.BoolPointerValue(tm.MentionRaidProtectionEnabled)
@@ -380,11 +412,7 @@ func (r *autoModerationRuleResource) readInto(ctx context.Context, m *autoModera
 		am := automodActionModel{Type: types.Int64Value(act.Type)}
 		if act.Metadata != nil {
 			am.ChannelID = types.StringPointerValue(act.Metadata.ChannelID)
-			if act.Metadata.DurationSeconds != nil {
-				am.DurationSeconds = types.Int64Value(*act.Metadata.DurationSeconds)
-			} else {
-				am.DurationSeconds = types.Int64Null()
-			}
+			am.DurationSeconds = types.Int64PointerValue(act.Metadata.DurationSeconds)
 			am.CustomMessage = types.StringPointerValue(act.Metadata.CustomMessage)
 		} else {
 			am.ChannelID = types.StringNull()

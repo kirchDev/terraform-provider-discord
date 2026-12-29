@@ -552,6 +552,16 @@ func (m *mockDiscord) serveMemberRole(w http.ResponseWriter, r *http.Request, ke
 }
 
 func (m *mockDiscord) serveAutomodCollection(w http.ResponseWriter, r *http.Request, guildID string) {
+	if r.Method == http.MethodGet {
+		rows := make([]map[string]any, 0, len(m.automod))
+		for _, rule := range m.automod {
+			if rule["guild_id"] == guildID {
+				rows = append(rows, rule)
+			}
+		}
+		writeJSON(w, http.StatusOK, rows)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, `{"message":"method not allowed"}`, http.StatusMethodNotAllowed)
 		return
@@ -563,6 +573,7 @@ func (m *mockDiscord) serveAutomodCollection(w http.ResponseWriter, r *http.Requ
 	id := m.id()
 	attrs["id"] = id
 	attrs["guild_id"] = guildID
+	attrs["creator_id"] = mockAppUserID
 	m.automod[id] = attrs
 	writeJSON(w, http.StatusOK, attrs)
 }
