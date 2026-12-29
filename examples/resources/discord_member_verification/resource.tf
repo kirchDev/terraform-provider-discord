@@ -1,5 +1,6 @@
-# The "Server Rules" gate of a Community guild: new members must agree before
-# they can chat. The rules are the `values` of a single `TERMS` field.
+# Legacy configuration only. Discord does not publish this route for bots.
+# To keep screening enabled, remove the resource from state before deleting
+# this configuration and manage the rules in Server Settings.
 resource "discord_member_verification" "main" {
   server_id   = "123456789012345678"
   enabled     = true
@@ -7,7 +8,7 @@ resource "discord_member_verification" "main" {
 
   form_fields = [
     {
-      field_type = "TERMS" # the only type Discord supports
+      field_type = "TERMS"
       label      = "Read and agree to the server rules"
       required   = true
       values = [

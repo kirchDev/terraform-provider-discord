@@ -480,7 +480,7 @@ func (m *mockDiscord) serveGuildItem(w http.ResponseWriter, r *http.Request, id 
 			"id": id, "name": "Test Guild", "owner_id": "111111111111111111",
 			"afk_timeout": float64(300), "default_message_notifications": float64(0),
 			"explicit_content_filter": float64(0), "verification_level": float64(0),
-			"preferred_locale": "en-US", "premium_progress_bar_enabled": false,
+			"preferred_locale": "en-US", "premium_progress_bar_enabled": false, "features": []any{"BANNER", "FUTURE_FEATURE", "RAID_ALERTS_DISABLED"},
 		}
 		m.guilds[id] = a
 	}
@@ -621,7 +621,8 @@ func (m *mockDiscord) serveOnboarding(w http.ResponseWriter, r *http.Request, gu
 				eid, hasEID := o["emoji_id"]
 				ename, hasEName := o["emoji_name"]
 				if hasEID || hasEName {
-					o["emoji"] = map[string]any{"id": eid, "name": ename}
+					o["emoji"] = map[string]any{"id": eid, "name": ename, "animated": o["emoji_animated"]}
+					delete(o, "emoji_animated")
 					delete(o, "emoji_id")
 					delete(o, "emoji_name")
 				}

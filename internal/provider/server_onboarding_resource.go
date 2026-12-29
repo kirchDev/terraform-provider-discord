@@ -46,8 +46,9 @@ type serverOnboardingResource struct {
 // onboardingEmojiWire is Discord's partial emoji object as returned on a read
 // (`{id, name}`); on a write the fields are flattened to emoji_id / emoji_name.
 type onboardingEmojiWire struct {
-	ID   *string `json:"id"`
-	Name *string `json:"name"`
+	Animated bool    `json:"animated"`
+	ID       *string `json:"id"`
+	Name     *string `json:"name"`
 }
 
 type onboardingOptionWire struct {
@@ -79,14 +80,15 @@ type onboardingWire struct {
 // --- model (tfsdk) ---
 
 type onboardingOptionModel struct {
-	Key         types.String `tfsdk:"key"`
-	ID          types.String `tfsdk:"id"`
-	Title       types.String `tfsdk:"title"`
-	Description types.String `tfsdk:"description"`
-	EmojiID     types.String `tfsdk:"emoji_id"`
-	EmojiName   types.String `tfsdk:"emoji_name"`
-	ChannelIDs  types.Set    `tfsdk:"channel_ids"`
-	RoleIDs     types.Set    `tfsdk:"role_ids"`
+	EmojiAnimated types.Bool   `tfsdk:"emoji_animated"`
+	Key           types.String `tfsdk:"key"`
+	ID            types.String `tfsdk:"id"`
+	Title         types.String `tfsdk:"title"`
+	Description   types.String `tfsdk:"description"`
+	EmojiID       types.String `tfsdk:"emoji_id"`
+	EmojiName     types.String `tfsdk:"emoji_name"`
+	ChannelIDs    types.Set    `tfsdk:"channel_ids"`
+	RoleIDs       types.Set    `tfsdk:"role_ids"`
 }
 
 type onboardingPromptModel struct {
@@ -101,14 +103,15 @@ type onboardingPromptModel struct {
 }
 
 var onboardingOptionAttrTypes = map[string]attr.Type{
-	"key":         types.StringType,
-	"id":          types.StringType,
-	"title":       types.StringType,
-	"description": types.StringType,
-	"emoji_id":    types.StringType,
-	"emoji_name":  types.StringType,
-	"channel_ids": types.SetType{ElemType: types.StringType},
-	"role_ids":    types.SetType{ElemType: types.StringType},
+	"key":            types.StringType,
+	"id":             types.StringType,
+	"title":          types.StringType,
+	"description":    types.StringType,
+	"emoji_animated": types.BoolType,
+	"emoji_id":       types.StringType,
+	"emoji_name":     types.StringType,
+	"channel_ids":    types.SetType{ElemType: types.StringType},
+	"role_ids":       types.SetType{ElemType: types.StringType},
 }
 
 var onboardingPromptAttrTypes = map[string]attr.Type{
@@ -157,7 +160,7 @@ func (r *serverOnboardingResource) Schema(_ context.Context, _ resource.SchemaRe
 		return schema.SetAttribute{MarkdownDescription: desc, ElementType: types.StringType, Optional: true, Computed: true}
 	}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages the onboarding configuration of a Community Discord guild (a singleton per guild). " +
+		MarkdownDescription: "Manages Community guild onboarding. Requires `MANAGE_GUILD` and `MANAGE_ROLES`. Discord checks the required number of default and writable channels when enabling onboarding. " +
 			"The `prompts` tree, `enabled`, `mode` and `default_channel_ids` are all refreshed from the API so drift is detected.\n\n" +
 			"**Adding `key` to an onboarding that predates it** — a configuration written before the attribute " +
 			"existed, or one you have just imported — keeps the ids Discord already assigned: nothing in state " +
@@ -206,14 +209,15 @@ func (r *serverOnboardingResource) Schema(_ context.Context, _ resource.SchemaRe
 							Validators:          []validator.List{uniqueNestedKey("option")},
 							NestedObject: schema.NestedAttributeObject{
 								Attributes: map[string]schema.Attribute{
-									"key":         stableKeyAttr("option"),
-									"id":          snowflakeID("option"),
-									"title":       schema.StringAttribute{MarkdownDescription: "Option title.", Required: true},
-									"description": schema.StringAttribute{MarkdownDescription: "Option description.", Optional: true},
-									"emoji_id":    schema.StringAttribute{MarkdownDescription: "Snowflake ID of a custom emoji shown next to the option.", Optional: true},
-									"emoji_name":  schema.StringAttribute{MarkdownDescription: "Unicode emoji (or the name of a custom emoji) shown next to the option.", Optional: true},
-									"channel_ids": optComputedStrSet("Channel ids a member is opted into when selecting this option."),
-									"role_ids":    optComputedStrSet("Role ids granted when selecting this option."),
+									"key":            stableKeyAttr("option"),
+									"id":             snowflakeID("option"),
+									"title":          schema.StringAttribute{MarkdownDescription: "Option title.", Required: true},
+									"description":    schema.StringAttribute{MarkdownDescription: "Option description.", Optional: true},
+									"emoji_animated": schema.BoolAttribute{MarkdownDescription: "Whether the custom emoji is animated.", Optional: true, Computed: true},
+									"emoji_id":       schema.StringAttribute{MarkdownDescription: "Snowflake ID of a custom emoji shown next to the option.", Optional: true},
+									"emoji_name":     schema.StringAttribute{MarkdownDescription: "Unicode emoji (or the name of a custom emoji) shown next to the option.", Optional: true},
+									"channel_ids":    optComputedStrSet("Channel ids a member is opted into when selecting this option."),
+									"role_ids":       optComputedStrSet("Role ids granted when selecting this option."),
 								},
 							},
 						},
@@ -318,6 +322,9 @@ func (r *serverOnboardingResource) promptsBody(ctx context.Context, m *serverOnb
 			}
 			if v := o.EmojiID; !v.IsNull() && !v.IsUnknown() {
 				entry["emoji_id"] = v.ValueString()
+				if known(o.EmojiAnimated) {
+					entry["emoji_animated"] = o.EmojiAnimated.ValueBool()
+				}
 			}
 			if v := o.EmojiName; !v.IsNull() && !v.IsUnknown() {
 				entry["emoji_name"] = v.ValueString()
@@ -496,14 +503,15 @@ func onboardingOptionsToState(ctx context.Context, wire []onboardingOptionWire, 
 			emojiName = nullIfEmpty(o.Emoji.Name)
 		}
 		models = append(models, onboardingOptionModel{
-			Key:         onboardingOptionKey(o.ID, i, prior),
-			ID:          types.StringValue(o.ID),
-			Title:       types.StringValue(o.Title),
-			Description: nullIfEmpty(o.Description),
-			EmojiID:     emojiID,
-			EmojiName:   emojiName,
-			ChannelIDs:  channelIDs,
-			RoleIDs:     roleIDs,
+			Key:           onboardingOptionKey(o.ID, i, prior),
+			ID:            types.StringValue(o.ID),
+			Title:         types.StringValue(o.Title),
+			Description:   nullIfEmpty(o.Description),
+			EmojiID:       emojiID,
+			EmojiAnimated: types.BoolValue(o.Emoji != nil && o.Emoji.Animated),
+			EmojiName:     emojiName,
+			ChannelIDs:    channelIDs,
+			RoleIDs:       roleIDs,
 		})
 	}
 	list, d := types.ListValueFrom(ctx, optType, models)

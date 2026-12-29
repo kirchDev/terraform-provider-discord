@@ -140,7 +140,11 @@ func planOptions(ctx context.Context, cfgList, priorList types.List) (types.List
 	planned := make([]onboardingOptionModel, 0, len(cfg))
 	for i, c := range cfg {
 		o := c // key, title and the optional display fields come from config.
+		o.EmojiAnimated = resolveBool(c.EmojiAnimated, types.BoolUnknown())
 		if prior := matches[i]; prior != nil {
+			if prior.EmojiID.Equal(c.EmojiID) {
+				o.EmojiAnimated = resolveBool(c.EmojiAnimated, prior.EmojiAnimated)
+			}
 			o.ID = resolveID(prior.ID)
 			o.ChannelIDs = resolveSet(c.ChannelIDs, prior.ChannelIDs)
 			o.RoleIDs = resolveSet(c.RoleIDs, prior.RoleIDs)

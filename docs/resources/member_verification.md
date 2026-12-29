@@ -3,18 +3,19 @@
 page_title: "discord_member_verification Resource - discord"
 subcategory: ""
 description: |-
-  Manages the membership screening ("Server Rules") of a Community Discord guild (a singleton per guild) — the gate where new members must agree to the rules before they can chat. The rules are the values of a TERMS form field. The bot needs the Manage Server permission, and screening only applies to Community guilds.
+  Legacy membership screening for Community guilds. The route is absent from the published Discord v10 reference and OpenAPI specification. It may stop working without notice. Existing state and imports remain supported. To migrate, first record the rules and verify them in Server Settings. Use a removed block with destroy = false or tofu state rm before removing the resource. Destroying the resource disables screening.
 ---
 
 # discord_member_verification (Resource)
 
-Manages the membership screening ("Server Rules") of a Community Discord guild (a singleton per guild) — the gate where new members must agree to the rules before they can chat. The rules are the `values` of a `TERMS` form field. The bot needs the **Manage Server** permission, and screening only applies to Community guilds.
+Legacy membership screening for Community guilds. The route is absent from the published Discord v10 reference and OpenAPI specification. It may stop working without notice. Existing state and imports remain supported. To migrate, first record the rules and verify them in Server Settings. Use a `removed` block with `destroy = false` or `tofu state rm` before removing the resource. Destroying the resource disables screening.
 
 ## Example Usage
 
 ```terraform
-# The "Server Rules" gate of a Community guild: new members must agree before
-# they can chat. The rules are the `values` of a single `TERMS` field.
+# Legacy configuration only. Discord does not publish this route for bots.
+# To keep screening enabled, remove the resource from state before deleting
+# this configuration and manage the rules in Server Settings.
 resource "discord_member_verification" "main" {
   server_id   = "123456789012345678"
   enabled     = true
@@ -22,7 +23,7 @@ resource "discord_member_verification" "main" {
 
   form_fields = [
     {
-      field_type = "TERMS" # the only type Discord supports
+      field_type = "TERMS"
       label      = "Read and agree to the server rules"
       required   = true
       values = [

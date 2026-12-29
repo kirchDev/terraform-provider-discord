@@ -210,6 +210,13 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 	return []func() datasource.DataSource{
 		// Guilds
 		NewServerDataSource,
+		NewServersDataSource,
+		NewGuildPreviewDataSource,
+		NewGuildWidgetDataSource,
+		NewGuildVanityURLDataSource,
+		NewWelcomeScreenDataSource,
+		NewServerOnboardingDataSource,
+		NewGuildIntegrationsDataSource,
 
 		// Roles and permissions
 		NewRoleDataSource,
@@ -224,6 +231,7 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		// Channels
 		NewChannelDataSource,
 		NewChannelsDataSource,
+		NewVoiceRegionsDataSource,
 
 		// Members and moderation
 		NewUserDataSource,

@@ -94,3 +94,37 @@ func (v snowflakeValidator) ValidateString(ctx context.Context, req validator.St
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid Discord ID", v.Description(ctx))
 	}
 }
+
+// lookupList builds a list using the schema's actual element types. Returning
+// diagnostics here catches a missing column before a partial result reaches state.
+func lookupList[T any](columns map[string]schema.Attribute, items []T, flatten func(T) lookupFields) (types.List, error) {
+	objectType := types.ObjectType{AttrTypes: make(map[string]attr.Type, len(columns))}
+	for key, column := range columns {
+		objectType.AttrTypes[key] = column.GetType()
+	}
+	rows := make([]attr.Value, 0, len(items))
+	for i, item := range items {
+		row, diags := types.ObjectValue(objectType.AttrTypes, flatten(item))
+		if diags.HasError() {
+			return types.List{}, fmt.Errorf("decoding element %d: %v", i, diags.Errors())
+		}
+		rows = append(rows, row)
+	}
+	return types.ListValueMust(objectType, rows), nil
+}
+
+func lookupRows(description string, columns map[string]schema.Attribute) schema.ListNestedAttribute {
+	return schema.ListNestedAttribute{Computed: true, MarkdownDescription: description, NestedObject: schema.NestedAttributeObject{Attributes: columns}}
+}
+
+func lookupString(description string) schema.StringAttribute {
+	return schema.StringAttribute{Computed: true, MarkdownDescription: description}
+}
+
+func lookupInt(description string) schema.Int64Attribute {
+	return schema.Int64Attribute{Computed: true, MarkdownDescription: description}
+}
+
+func lookupBool(description string) schema.BoolAttribute {
+	return schema.BoolAttribute{Computed: true, MarkdownDescription: description}
+}

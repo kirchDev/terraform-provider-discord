@@ -43,6 +43,8 @@ resource "discord_server_onboarding" "test" {
         {
           key   = "chat"
           title = "Chat"
+          emoji_id="333"
+          emoji_animated=true
         },
       ]
     },
@@ -73,6 +75,7 @@ resource "discord_server_onboarding" "test" {
 					resource.TestCheckResourceAttr(rn, "prompts.0.options.0.emoji_name", "📣"),
 					resource.TestCheckResourceAttr(rn, "prompts.0.options.0.channel_ids.#", "1"),
 					resource.TestCheckResourceAttr(rn, "prompts.0.options.1.key", "chat"),
+					resource.TestCheckResourceAttr(rn, "prompts.0.options.1.emoji_animated", "true"),
 					resource.TestCheckResourceAttr(rn, "prompts.0.options.1.title", "Chat"),
 					// server-assigned ids are reflected back into state
 					resource.TestCheckResourceAttrSet(rn, "prompts.0.id"),

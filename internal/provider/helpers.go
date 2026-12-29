@@ -146,6 +146,34 @@ func findInList[T any](ctx context.Context, c *client.Client, path, id string, i
 // known reports whether an attribute has a concrete value, including false and zero.
 func known(v attr.Value) bool { return v != nil && !v.IsNull() && !v.IsUnknown() }
 
+// nullableText turns an explicit empty string into Discord's JSON null. Callers
+// omit unconfigured values so adoption does not clear unrelated remote settings.
+func nullableText(v types.String) any {
+	if v.ValueString() == "" {
+		return nil
+	}
+	return v.ValueString()
+}
+
+// keepClearedText keeps an explicit reset stable across refresh and leaves a
+// previously unmanaged null alone.
+func keepClearedText(prior types.String, value *string) types.String {
+	if value == nil && known(prior) && prior.ValueString() == "" {
+		return prior
+	}
+	return types.StringPointerValue(value)
+}
+
+// stringSetValue uses an empty set for an empty collection in a read-only
+// result. Attributes that distinguish null from [] use setOfStrings instead.
+func stringSetValue(values []string) types.Set {
+	items := make([]attr.Value, 0, len(values))
+	for _, v := range values {
+		items = append(items, types.StringValue(v))
+	}
+	return types.SetValueMust(types.StringType, items)
+}
+
 // Unlike other image data fields, custom emojis explicitly support WebP
 // and AVIF uploads in addition to the generic Discord image formats.
 var emojiMediaTypes = []string{"image/jpeg", "image/jpg", "image/gif", "image/png", "image/webp", "image/avif"}
