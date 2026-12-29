@@ -34,11 +34,38 @@ data "discord_roles" "all" {
 
 Read-Only:
 
-- `color` (Number) Integer representation of the role color.
+- `color` (Number, Deprecated) Legacy primary RGB color. Prefer `colors.primary_color`.
+- `colors` (Attributes) Role colors as decimal RGB values. A gradient or holographic style requires the `ENHANCED_ROLE_COLORS` guild feature. (see [below for nested schema](#nestedatt--roles--colors))
+- `flags` (Number) Role flags.
 - `hoist` (Boolean) Whether the role is displayed separately in the member list.
+- `icon_hash` (String) Role icon hash.
 - `id` (String) Snowflake ID of the role.
 - `managed` (Boolean) Whether the role is managed by an integration.
 - `mentionable` (Boolean) Whether the role can be mentioned.
 - `name` (String) Role name.
 - `permissions` (String) Permission bit set as a string.
 - `position` (Number) Sorting position of the role.
+- `tags` (Attributes) Role associations and subscription metadata, when present. (see [below for nested schema](#nestedatt--roles--tags))
+- `unicode_emoji` (String) Standard emoji displayed as the role icon.
+
+<a id="nestedatt--roles--colors"></a>
+### Nested Schema for `roles.colors`
+
+Read-Only:
+
+- `primary_color` (Number) Primary RGB color. Use `0` for no color.
+- `secondary_color` (Number) Secondary RGB color for a gradient.
+- `tertiary_color` (Number) Holographic style. Discord requires primary, secondary and tertiary values of `11127295`, `16759788` and `16761760` respectively.
+
+
+<a id="nestedatt--roles--tags"></a>
+### Nested Schema for `roles.tags`
+
+Read-Only:
+
+- `available_for_purchase` (Boolean) Whether this role can be purchased.
+- `bot_id` (String) Associated bot ID.
+- `guild_connections` (Boolean) Whether this is a linked role.
+- `integration_id` (String) Associated integration ID.
+- `premium_subscriber` (Boolean) Whether this is the guild's Booster role.
+- `subscription_listing_id` (String) Subscription listing ID.

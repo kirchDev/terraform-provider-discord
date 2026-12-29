@@ -3,12 +3,12 @@
 page_title: "discord_role Resource - discord"
 subcategory: ""
 description: |-
-  Manages a role within a Discord guild.
+  Manages a role within a Discord guild. Requires MANAGE_ROLES and a higher bot role. Import with server_id/role_id.
 ---
 
 # discord_role (Resource)
 
-Manages a role within a Discord guild.
+Manages a role within a Discord guild. Requires `MANAGE_ROLES` and a higher bot role. Import with `server_id/role_id`.
 
 ## Example Usage
 
@@ -25,7 +25,7 @@ resource "discord_role" "moderator" {
   server_id   = "123456789012345678"
   name        = "Moderator"
   permissions = data.discord_permission.mod.allow_bits
-  color       = data.discord_color.blurple.dec
+  colors      = { primary_color = data.discord_color.blurple.dec }
   hoist       = true
   mentionable = true
 }
@@ -40,8 +40,9 @@ resource "discord_role" "moderator" {
 
 ### Optional
 
-- `color` (Number) Role color as a decimal RGB integer (`0` leaves the color unset). See the `discord_color` data source.
-- `description` (String) Role description.
+- `color` (Number, Deprecated) Role color as a decimal RGB integer (`0` leaves the color unset). An unchanged legacy value preserves gradients on other edits. Changing it sets a solid color. To manage or clear a gradient, use `colors`. See the `discord_color` data source.
+- `colors` (Attributes) Role colors as decimal RGB values. A gradient or holographic style requires the `ENHANCED_ROLE_COLORS` guild feature. (see [below for nested schema](#nestedatt--colors))
+- `description` (String, Deprecated) Legacy value kept only in state. Discord has no role description field.
 - `hoist` (Boolean) Whether the role is shown separately in the member list.
 - `icon_data_uri` (String) Role icon image as a base64 data URI (needs the `ROLE_ICONS` guild feature; mutually exclusive with `unicode_emoji`). Write-only; Discord returns a hash in `icon_hash`.
 - `mentionable` (Boolean) Whether the role can be mentioned by anyone.
@@ -52,6 +53,30 @@ resource "discord_role" "moderator" {
 
 ### Read-Only
 
+- `flags` (Number) Role flags as an integer bitfield.
 - `icon_hash` (String) Current role icon hash.
 - `id` (String) Snowflake ID of the role.
 - `managed` (Boolean) Whether the role is managed by an integration (read-only).
+- `tags` (Attributes) Role associations and subscription metadata, when present. (see [below for nested schema](#nestedatt--tags))
+
+<a id="nestedatt--colors"></a>
+### Nested Schema for `colors`
+
+Optional:
+
+- `primary_color` (Number) Primary RGB color. Use `0` for no color.
+- `secondary_color` (Number) Secondary RGB color for a gradient.
+- `tertiary_color` (Number) Holographic style. Discord requires primary, secondary and tertiary values of `11127295`, `16759788` and `16761760` respectively.
+
+
+<a id="nestedatt--tags"></a>
+### Nested Schema for `tags`
+
+Read-Only:
+
+- `available_for_purchase` (Boolean) Whether this role can be purchased.
+- `bot_id` (String) Associated bot ID.
+- `guild_connections` (Boolean) Whether this is a linked role.
+- `integration_id` (String) Associated integration ID.
+- `premium_subscriber` (Boolean) Whether this is the guild's Booster role.
+- `subscription_listing_id` (String) Subscription listing ID.

@@ -56,6 +56,28 @@ func configureMockCLI(t *testing.T) {
 	t.Setenv("TF_ACC_PROVIDER_NAMESPACE", "hashicorp")
 }
 
+// mockProviderAPI runs a test-specific Discord handler. Serializing the handler
+// allows a fixture to update its state safely during concurrent Terraform reads.
+func mockProviderAPI(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("Authorization") != "Bot test" {
+			t.Error("expected bot authentication")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("DISCORD_ENDPOINT", server.URL)
+	t.Setenv("DISCORD_TOKEN", "test")
+	configureMockCLI(t)
+	return server
+}
+
 // mockDiscord is an in-memory stand-in for the slice of the Discord REST API the
 // representative resource tests touch: guild roles (a sub-collection, with the
 // separate modify-positions PATCH) and channels (created under a guild, then
@@ -746,6 +768,8 @@ func (m *mockDiscord) serveRoleItem(w http.ResponseWriter, r *http.Request, id s
 		return
 	}
 	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, a)
 	case http.MethodPatch:
 		for k, v := range decodeObject(r) {
 			a[k] = v
