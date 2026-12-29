@@ -19,12 +19,12 @@ An OpenTofu / Terraform provider for Discord guild infrastructure (`kirchdev/dis
 
 ## Traps
 
-- **Snowflake ids and permission bitfields are strings** — a 64-bit value loses precision as a JSON number; `role.color` is the one int. Bodies are flat JSON, not JSON:API.
-- **Resources never handle `429`** — `internal/client/client.go` retries rate limits and transient `5xx` itself.
-- **Some objects cannot be created or deleted by a bot** (`discord_managed_server`, `discord_role_everyone`, welcome screen, onboarding) — Create adopts via PATCH and Delete is a no-op; `discord_role_everyone.id` is the server id.
+- **Snowflake IDs and permission bitfields are decimal strings** — preserve their full precision. Follow the resource schema for other IDs and numeric values. Role `colors` contains nested RGB integers. The scalar `color` is deprecated.
+- **Resources never handle `429`** — `internal/client/client.go` retries rate limits for all methods. It retries transient `5xx` responses only for GET, PUT and DELETE.
+- **Existing guild settings** — `discord_managed_server` and `discord_role_everyone` adopt via PATCH. The `@everyone` role ID equals the guild ID. Onboarding uses PUT. Destroy leaves all three in place. The welcome screen uses PATCH and destroy disables it.
 - **Role position has its own endpoint** — a `[{id, position}]` PATCH on the guild role collection, not the role-modify body.
 - **Channel overwrites have one owner** — a channel's `permissions` attribute conflicts with `discord_channel_permission` and with `sync_perms_with_category = true`.
-- **Deeply nested config and images are write-only** — nested config goes through a raw `*_json` attribute, images through `*_data_uri` (build them with `discord_local_image`); Discord returns only hashes, so neither is refreshed.
+- **Refresh follows the API contract** — read nested onboarding `prompts` and options back from Discord. Preserve the configured `discord_application_command.options_json` and original image upload bytes in state. Discord returns image hashes. Use `discord_local_image` for image data URIs.
 - **Raise `toolchain` in `go.mod` when a Go patch fixes the standard library** — CI and the release build with that line; keep it at or above the version the local `golangci-lint` was built with and one the CI `golangci-lint` (the `_ci-go.yml` default in `kirchDev/workflows`) supports.
 - **README and meta files keep the kirchDev house style** — centered hero block, the section emojis `README.md` already uses, GitHub callouts, the MIT license footer; lint-staged skips `README.md` so oxfmt does not reflow it.
 - **Only `feat` and `fix` reach a release** — bumpthis on `main` cuts the version, CHANGELOG and tag; goreleaser appends the signed archives.
