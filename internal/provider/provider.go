@@ -216,6 +216,10 @@ func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resourc
 
 		// Subscriptions
 		NewTestEntitlementResource,
+
+		// Server-side lobbies
+		NewLobbyResource,
+		NewLobbyMemberResource,
 	}
 }
 
@@ -315,6 +319,9 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewApplicationEntitlementsDataSource,
 		NewSKUSubscriptionDataSource,
 		NewSKUSubscriptionsDataSource,
+
+		// Server-side lobbies
+		NewLobbyDataSource,
 
 		// Local helpers
 		NewColorDataSource,
