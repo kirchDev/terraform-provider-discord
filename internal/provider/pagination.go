@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/kirchDev/terraform-provider-discord/internal/client"
 )
@@ -62,5 +63,55 @@ func listAfterPages[T any](route string, limit int, id func(T) string, fetch fun
 			return result, nil
 		}
 		after = next
+	}
+}
+
+// listBefore handles Discord's descending pin and archive collections. The
+// cursor is a timestamp except on the joined private threads route. A short
+// page may still have more results. Fail closed if Discord stops advancing.
+func listBefore[T any](route string, limit int, fetch func(string) ([]T, *bool, error), id func(T) string, timestamp func(T) string) ([]T, error) {
+	var result []T
+	var before string
+	var last time.Time
+	seen := map[string]bool{}
+	for {
+		query := url.Values{"limit": {strconv.Itoa(limit)}}
+		if before != "" {
+			query.Set("before", before)
+		}
+		page, more, err := fetch(route + "?" + query.Encode())
+		if err != nil {
+			return nil, err
+		}
+		if page == nil || more == nil || (*more && len(page) == 0) {
+			return nil, fmt.Errorf("incomplete page from %s", route)
+		}
+		for _, row := range page {
+			key := id(row)
+			if !validSnowflake(key) || seen[key] {
+				return nil, fmt.Errorf("missing or duplicate ID in %s", route)
+			}
+			seen[key] = true
+			if timestamp == nil {
+				if before != "" && !snowflakeLess(key, before) {
+					return nil, fmt.Errorf("non-advancing ID in %s", route)
+				}
+				before = key
+			} else {
+				ts := timestamp(row)
+				instant, err := time.Parse(time.RFC3339Nano, ts)
+				if err != nil || (!last.IsZero() && !instant.Before(last)) {
+					return nil, fmt.Errorf("invalid or non-advancing timestamp in %s", route)
+				}
+			}
+		}
+		result = append(result, page...)
+		if !*more {
+			return result, nil
+		}
+		if timestamp != nil {
+			before = timestamp(page[len(page)-1])
+			last, _ = time.Parse(time.RFC3339Nano, before)
+		}
 	}
 }

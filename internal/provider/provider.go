@@ -173,6 +173,7 @@ func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resourc
 
 		// Threads and posts
 		NewThreadResource,
+		NewThreadMemberResource,
 		NewForumPostResource,
 
 		// Members and moderation
@@ -235,6 +236,12 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewChannelsDataSource,
 		NewVoiceRegionsDataSource,
 		NewVoiceStateDataSource,
+
+		// Threads and posts
+		NewActiveThreadsDataSource,
+		NewArchivedThreadsDataSource,
+		NewThreadMemberDataSource,
+		NewThreadMembersDataSource,
 
 		// Members and moderation
 		NewUserDataSource,
