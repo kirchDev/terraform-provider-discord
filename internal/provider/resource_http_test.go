@@ -64,3 +64,11 @@ func assertReadStatus(t *testing.T, newResource func() resource.Resource, input,
 		})
 	}
 }
+
+func TestResourceReadStatus(t *testing.T) {
+	assertReadStatus(t, NewThreadResource, `{"id":"7","channel_id":"3"}`, "/channels/7")
+	assertReadStatus(t, NewThreadMemberResource, `{"thread_id":"3","user_id":"7"}`, "/channels/3/thread-members/7")
+	assertReadStatus(t, NewMessagePinResource, `{"channel_id":"3","message_id":"7"}`, "/channels/3/messages/7")
+	assertReadStatus(t, NewChannelFollowResource, `{"channel_id":"3","webhook_channel_id":"2","id":"7"}`, "/webhooks/7")
+	assertReadStatus(t, NewWebhookResource, `{"id":"7","channel_id":"3"}`, "/webhooks/7")
+}

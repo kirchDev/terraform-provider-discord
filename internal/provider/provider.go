@@ -170,6 +170,7 @@ func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resourc
 		NewForumChannelResource,
 		NewMediaChannelResource,
 		NewChannelOrderResource,
+		NewChannelFollowResource,
 
 		// Threads and posts
 		NewThreadResource,
@@ -262,6 +263,8 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		// Invites and webhooks
 		NewInviteDataSource,
 		NewWebhookDataSource,
+		NewChannelWebhooksDataSource,
+		NewGuildWebhooksDataSource,
 
 		// Guild assets
 		NewEmojiDataSource,

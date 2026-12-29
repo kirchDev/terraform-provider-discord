@@ -3,12 +3,12 @@
 page_title: "discord_webhook Resource - discord"
 subcategory: ""
 description: |-
-  Manages a webhook attached to a Discord channel.
+  Manages an incoming webhook https://docs.discord.com/developers/resources/webhook#create-webhook on a channel. Requires MANAGE_WEBHOOKS. Both token and url are sensitive and stored in state. Mark outputs that expose them as sensitive. Use discord_channel_follow for an announcement subscription.
 ---
 
 # discord_webhook (Resource)
 
-Manages a webhook attached to a Discord channel.
+Manages an [incoming webhook](https://docs.discord.com/developers/resources/webhook#create-webhook) on a channel. Requires `MANAGE_WEBHOOKS`. Both `token` and `url` are sensitive and stored in state. Mark outputs that expose them as sensitive. Use `discord_channel_follow` for an announcement subscription.
 
 ## Example Usage
 
@@ -30,15 +30,19 @@ output "deploy_webhook_url" {
 ### Required
 
 - `channel_id` (String) Snowflake ID of the channel the webhook posts to.
-- `name` (String) Name of the webhook.
+- `name` (String) Name of the webhook (1–80 characters). Discord reserves names containing `discord` or `clyde`, regardless of case.
 
 ### Optional
 
-- `avatar_data_uri` (String) Base64 image data URI for the webhook avatar. Write-only: not refreshed from the API.
+- `avatar_data_uri` (String) Base64 image data URI for the webhook avatar. Use an empty string to reset it. Discord only returns the avatar hash.
 
 ### Read-Only
 
+- `application_id` (String) Application that created the webhook, if any.
+- `avatar_hash` (String) Default avatar hash.
 - `guild_id` (String) Snowflake ID of the guild the webhook's channel belongs to.
 - `id` (String) Snowflake ID of the webhook.
 - `token` (String, Sensitive) Secret token used to execute the webhook.
-- `url` (String) The full webhook execution URL.
+- `type` (Number) Webhook type (1 for an incoming webhook).
+- `url` (String, Sensitive) Full webhook execution URL, including its secret token.
+- `user_id` (String) ID of the user who created the webhook, if returned.
