@@ -3,22 +3,29 @@
 page_title: "discord_thread Resource - discord"
 subcategory: ""
 description: |-
-  Manages a thread within a Discord text or announcement channel.
+  Manages a Discord thread. Omit both message_id and type for a standalone public thread (type 11). See Thread Created messages https://docs.discord.com/developers/resources/message#message-reference-content-attribution-thread-created-messages. Use message_id to start a public or announcement thread from a message https://docs.discord.com/developers/resources/channel#start-thread-from-message, or type = 12 for a standalone private thread in a text channel. Import with the thread ID. Discord does not identify a source message on read. Destroy deletes the thread and its messages.
 ---
 
 # discord_thread (Resource)
 
-Manages a thread within a Discord text or announcement channel.
+Manages a Discord thread. Omit both `message_id` and `type` for a standalone public thread (type 11). See [Thread Created messages](https://docs.discord.com/developers/resources/message#message-reference-content-attribution-thread-created-messages). Use `message_id` to [start a public or announcement thread from a message](https://docs.discord.com/developers/resources/channel#start-thread-from-message), or `type = 12` for a standalone private thread in a text channel. Import with the thread ID. Discord does not identify a source message on read. Destroy deletes the thread and its messages.
 
 ## Example Usage
 
 ```terraform
 resource "discord_thread" "release_notes" {
   channel_id            = "456789012345678901"
+  message_id            = "567890123456789012"
   name                  = "Release Notes"
-  auto_archive_duration = 1440 # minutes
+  auto_archive_duration = 1440
   rate_limit_per_user   = 10
-  invitable             = true
+}
+
+resource "discord_thread" "private" {
+  channel_id = "456789012345678901"
+  name       = "Review"
+  type       = 12
+  invitable  = false
 }
 ```
 
@@ -34,10 +41,20 @@ resource "discord_thread" "release_notes" {
 
 - `archived` (Boolean) Whether the thread is archived.
 - `auto_archive_duration` (Number) Minutes of inactivity before the thread is archived (60, 1440, 4320, or 10080).
-- `invitable` (Boolean) Whether non-moderators can add other members to a private thread.
+- `invitable` (Boolean) Whether non-moderators can add others to a private thread. Retained in state and ignored on public and announcement threads.
 - `locked` (Boolean) Whether the thread is locked (only moderators can unarchive it).
+- `message_id` (String) Existing message in the parent channel. Discord derives the thread type. Each message can start only one thread. Changing to a different message replaces the thread. After import, set this to the thread ID only if it was created from a message.
 - `rate_limit_per_user` (Number) Slowmode in seconds (0–21600).
+- `type` (Number) Thread type. Standalone threads in text channels use `11` (public, default) or `12` (private). With `message_id`, Discord selects the type. Specify `10` (announcement) or `11` only to verify that selection. Creating a new announcement thread requires `message_id`. Changing the type replaces the thread.
 
 ### Read-Only
 
+- `archive_timestamp` (String) When the archive status last changed.
+- `create_timestamp` (String) When the thread was created, if available.
 - `id` (String) Snowflake ID of the thread.
+- `last_message_id` (String) Latest message ID, when available.
+- `member_count` (Number) Approximate member count, capped at 50.
+- `message_count` (Number) Current message count. May be inaccurate for older threads.
+- `owner_id` (String) Thread creator ID.
+- `server_id` (String) Guild ID.
+- `total_message_sent` (Number) Total messages sent, including deleted messages.

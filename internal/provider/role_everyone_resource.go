@@ -154,7 +154,7 @@ func (r *roleEveryoneResource) ImportState(ctx context.Context, req resource.Imp
 
 func (r *roleEveryoneResource) readInto(ctx context.Context, m *roleEveryoneResourceModel) error {
 	guildID := m.ServerID.ValueString()
-	a, err := findInList(ctx, r.client, "/guilds/"+guildID+"/roles", guildID, func(a *roleAttributes) string { return a.ID })
+	a, err := getRole(ctx, r.client, guildID, guildID)
 	if err != nil {
 		return err
 	}

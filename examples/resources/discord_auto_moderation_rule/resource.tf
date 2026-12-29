@@ -34,3 +34,13 @@ resource "discord_auto_moderation_rule" "no_mention_spam" {
     },
   ]
 }
+
+# Profile filters can prevent interactions until the member updates their profile.
+resource "discord_auto_moderation_rule" "profile" {
+  server_id      = "123456789012345678"
+  name           = "Review impersonation"
+  event_type     = 2
+  trigger_type   = 6
+  keyword_filter = ["official support agent"]
+  actions        = [{ type = 4 }]
+}

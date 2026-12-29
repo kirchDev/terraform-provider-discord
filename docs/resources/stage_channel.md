@@ -32,17 +32,20 @@ resource "discord_stage_channel" "town_hall" {
 
 ### Optional
 
-- `bitrate` (Number) Bitrate (in bits) of the stage channel.
+- `bitrate` (Number) Bitrate in bits per second (8000–64000).
 - `category` (String) Snowflake ID of the parent category channel.
+- `nsfw` (Boolean) Whether the stage channel is age-restricted. Omit to keep the current setting.
 - `permissions` (Attributes) The channel's permission overwrites, exhaustively: when set, any live overwrite not declared here is removed on apply and reported as drift on plan. Omit to leave overwrites unmanaged. Neutral overwrites (no allow or deny) can't be declared, so any that exist live are removed on apply. Don't combine with `discord_channel_permission` on the same channel. Unlike `discord_channel_permission`, `allow`/`deny` here are sets of permission keys; use `allow_bits`/`deny_bits` for decimal strings. (see [below for nested schema](#nestedatt--permissions))
 - `position` (Number) Sorting position of the channel.
-- `rtc_region` (String) Voice region id for the channel; null sets it to automatic.
+- `rate_limit_per_user` (Number) Seconds between messages or new posts by the same user (0–21600). Set to 0 to disable slowmode.
+- `rtc_region` (String) Voice region ID. Remove the setting or set it to an empty string to return to automatic selection.
 - `sync_perms_with_category` (Boolean) When true, the channel's permission overwrites are synced to its parent category on create/update. Conflicts with explicit `discord_channel_permission` overwrites on the same channel.
-- `user_limit` (Number) Maximum number of users allowed in the stage channel.
+- `user_limit` (Number) Maximum number of users (0–10000). Use 0 for no limit.
 - `video_quality_mode` (Number) Camera video quality mode (`1` auto, `2` full 720p).
 
 ### Read-Only
 
+- `flags` (Number) Raw [channel flags](https://docs.discord.com/developers/resources/channel#channel-object-channel-flags). Only explicitly configured flags are changed.
 - `id` (String) Snowflake ID of the channel.
 
 <a id="nestedatt--permissions"></a>

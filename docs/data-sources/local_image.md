@@ -27,7 +27,7 @@ data "discord_local_image" "icon" {
 
 ### Required
 
-- `path` (String) Path to a local image file (`.png`, `.jpg`/`.jpeg`, or `.gif`).
+- `path` (String) Local image file (`.png`, `.jpg`/`.jpeg`, or `.gif`). Custom emoji uploads also support `.webp` and `.avif`. For compatibility `.apng` keeps the PNG data URI prefix. Discord does not list APNG as an emoji upload format. Use `discord_local_file` for an APNG sticker.
 
 ### Read-Only
 

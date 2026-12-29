@@ -62,7 +62,7 @@ var (
 // keyShift resolves a permission key (named or unknown_<n>) to its bit shift.
 // unknown_<n> stays valid after the provider names bit n, so configs survive upgrades.
 func keyShift(key string) (uint, error) {
-	if shift, ok := permissionShiftByKey[key]; ok {
+	if shift, ok := permissionShiftByKey[canonicalPermissionKey(key)]; ok {
 		return shift, nil
 	}
 	n, ok := strings.CutPrefix(key, unknownKeyPrefix)

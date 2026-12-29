@@ -3,12 +3,12 @@
 page_title: "discord_sticker Resource - discord"
 subcategory: ""
 description: |-
-  Manages a custom sticker within a Discord guild.
+  Manages a guild sticker https://docs.discord.com/developers/resources/sticker#create-guild-sticker. Import with server_id/sticker_id.
 ---
 
 # discord_sticker (Resource)
 
-Manages a custom sticker within a Discord guild.
+Manages a [guild sticker](https://docs.discord.com/developers/resources/sticker#create-guild-sticker). Import with `server_id/sticker_id`.
 
 ## Example Usage
 
@@ -32,14 +32,18 @@ resource "discord_sticker" "example" {
 
 ### Required
 
-- `description` (String) Sticker description (may be empty).
-- `file_data_uri` (String) Base64 data URI of the sticker file. Write-only: uploaded at creation and not refreshed from the API. The API cannot change the file after create.
-- `name` (String) Sticker name.
-- `server_id` (String) Snowflake ID of the guild the sticker belongs to.
-- `tags` (String) Autocomplete/suggestion tags for the sticker.
+- `description` (String) Description (2–100 characters) or an empty string to clear it.
+- `name` (String) Sticker name, 2–30 characters.
+- `server_id` (String) Snowflake ID of the guild.
+- `tags` (String) Suggestion tags, up to 200 characters.
+
+### Optional
+
+- `file_data_uri` (String) PNG, APNG, GIF or Lottie JSON data URI up to 512 KiB. Required when creating or replacing. Discord does not return the data. Omit after import to keep the current file. Supplying a new file replaces the resource.
 
 ### Read-Only
 
 - `available` (Boolean) Whether the sticker is available for use (may be false if the guild lost boosts).
+- `creator_id` (String) Uploader ID, when visible to the bot.
 - `format_type` (Number) Format of the sticker (`1` PNG, `2` APNG, `3` Lottie, `4` GIF).
 - `id` (String) Snowflake ID of the sticker.

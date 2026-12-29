@@ -56,6 +56,28 @@ func configureMockCLI(t *testing.T) {
 	t.Setenv("TF_ACC_PROVIDER_NAMESPACE", "hashicorp")
 }
 
+// mockProviderAPI runs a test-specific Discord handler. Serializing the handler
+// allows a fixture to update its state safely during concurrent Terraform reads.
+func mockProviderAPI(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("Authorization") != "Bot test" {
+			t.Error("expected bot authentication")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("DISCORD_ENDPOINT", server.URL)
+	t.Setenv("DISCORD_TOKEN", "test")
+	configureMockCLI(t)
+	return server
+}
+
 // mockDiscord is an in-memory stand-in for the slice of the Discord REST API the
 // representative resource tests touch: guild roles (a sub-collection, with the
 // separate modify-positions PATCH) and channels (created under a guild, then
@@ -458,7 +480,7 @@ func (m *mockDiscord) serveGuildItem(w http.ResponseWriter, r *http.Request, id 
 			"id": id, "name": "Test Guild", "owner_id": "111111111111111111",
 			"afk_timeout": float64(300), "default_message_notifications": float64(0),
 			"explicit_content_filter": float64(0), "verification_level": float64(0),
-			"preferred_locale": "en-US", "premium_progress_bar_enabled": false,
+			"preferred_locale": "en-US", "premium_progress_bar_enabled": false, "features": []any{"BANNER", "FUTURE_FEATURE", "RAID_ALERTS_DISABLED"},
 		}
 		m.guilds[id] = a
 	}
@@ -530,6 +552,16 @@ func (m *mockDiscord) serveMemberRole(w http.ResponseWriter, r *http.Request, ke
 }
 
 func (m *mockDiscord) serveAutomodCollection(w http.ResponseWriter, r *http.Request, guildID string) {
+	if r.Method == http.MethodGet {
+		rows := make([]map[string]any, 0, len(m.automod))
+		for _, rule := range m.automod {
+			if rule["guild_id"] == guildID {
+				rows = append(rows, rule)
+			}
+		}
+		writeJSON(w, http.StatusOK, rows)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, `{"message":"method not allowed"}`, http.StatusMethodNotAllowed)
 		return
@@ -541,6 +573,7 @@ func (m *mockDiscord) serveAutomodCollection(w http.ResponseWriter, r *http.Requ
 	id := m.id()
 	attrs["id"] = id
 	attrs["guild_id"] = guildID
+	attrs["creator_id"] = mockAppUserID
 	m.automod[id] = attrs
 	writeJSON(w, http.StatusOK, attrs)
 }
@@ -599,7 +632,8 @@ func (m *mockDiscord) serveOnboarding(w http.ResponseWriter, r *http.Request, gu
 				eid, hasEID := o["emoji_id"]
 				ename, hasEName := o["emoji_name"]
 				if hasEID || hasEName {
-					o["emoji"] = map[string]any{"id": eid, "name": ename}
+					o["emoji"] = map[string]any{"id": eid, "name": ename, "animated": o["emoji_animated"]}
+					delete(o, "emoji_animated")
 					delete(o, "emoji_id")
 					delete(o, "emoji_name")
 				}
@@ -746,6 +780,8 @@ func (m *mockDiscord) serveRoleItem(w http.ResponseWriter, r *http.Request, id s
 		return
 	}
 	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, a)
 	case http.MethodPatch:
 		for k, v := range decodeObject(r) {
 			a[k] = v

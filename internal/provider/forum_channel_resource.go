@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -10,7 +11,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -21,16 +21,8 @@ import (
 	"github.com/kirchDev/terraform-provider-discord/internal/client"
 )
 
-// --- Forum channel (#300): a GUILD_FORUM channel with managed tags, a default
-// reaction, sort order and layout. Threads (forum posts) are managed by the
-// discord_thread resource. Discord owns the tag ids; forum_tag_identity.go keeps
-// each one attached to its tag across applies. ---
-
-// forumChannelFlagRequireTag is the REQUIRE_TAG channel flag: a post created in
-// the forum must carry at least one tag. Discord documents it as 1 << 4; 1 << 15
-// is HIDE_MEDIA_DOWNLOAD_OPTIONS, which Discord refuses on a forum (50182).
-const forumChannelFlagRequireTag = 1 << 4
-
+// GUILD_FORUM and GUILD_MEDIA share post settings, validation and stable
+// tag identity. Only forums have a layout. Only media channels can hide downloads.
 var (
 	_ resource.Resource                     = (*forumChannelResource)(nil)
 	_ resource.ResourceWithConfigure        = (*forumChannelResource)(nil)
@@ -40,10 +32,11 @@ var (
 
 // NewForumChannelResource returns a new discord_forum_channel resource.
 func NewForumChannelResource() resource.Resource {
-	return &forumChannelResource{}
+	return &forumChannelResource{kind: channelTypeForum}
 }
 
 type forumChannelResource struct {
+	kind   int
 	client *client.Client
 }
 
@@ -80,24 +73,29 @@ type forumDefaultReactionWire struct {
 	EmojiName *string `json:"emoji_name"`
 }
 
-type forumChannelWire struct {
-	ID                            string                    `json:"id"`
-	GuildID                       *string                   `json:"guild_id"`
-	Name                          *string                   `json:"name"`
-	Topic                         *string                   `json:"topic"`
-	NSFW                          bool                      `json:"nsfw"`
-	Position                      int64                     `json:"position"`
-	ParentID                      *string                   `json:"parent_id"`
-	DefaultSortOrder              *int64                    `json:"default_sort_order"`
-	DefaultForumLayout            int64                     `json:"default_forum_layout"`
-	DefaultReactionEmoji          *forumDefaultReactionWire `json:"default_reaction_emoji"`
-	AvailableTags                 []forumTagWire            `json:"available_tags"`
-	DefaultThreadRateLimitPerUser int64                     `json:"default_thread_rate_limit_per_user"`
-	Flags                         int64                     `json:"flags"`
-	PermissionOverwrites          []permissionOverwrite     `json:"permission_overwrites"`
+type postChannelModel interface {
+	fields() *postChannelFields
 }
 
 type forumChannelResourceModel struct {
+	postChannelFields
+	DefaultForumLayout types.Int64 `tfsdk:"default_forum_layout"`
+}
+
+func (m *postChannelFields) fields() *postChannelFields { return m }
+
+func (r *forumChannelResource) model() postChannelModel {
+	if r.kind == channelTypeMedia {
+		return &mediaChannelResourceModel{}
+	}
+	return &forumChannelResourceModel{}
+}
+
+type postChannelFields struct {
+	Flags                         types.Int64  `tfsdk:"flags"`
+	IsSpoilerChannel              types.Bool   `tfsdk:"is_spoiler_channel"`
+	RateLimitPerUser              types.Int64  `tfsdk:"rate_limit_per_user"`
+	DefaultAutoArchiveDuration    types.Int64  `tfsdk:"default_auto_archive_duration"`
 	ServerID                      types.String `tfsdk:"server_id"`
 	ID                            types.String `tfsdk:"id"`
 	Name                          types.String `tfsdk:"name"`
@@ -106,9 +104,8 @@ type forumChannelResourceModel struct {
 	NSFW                          types.Bool   `tfsdk:"nsfw"`
 	Position                      types.Int64  `tfsdk:"position"`
 	DefaultSortOrder              types.Int64  `tfsdk:"default_sort_order"`
-	DefaultForumLayout            types.Int64  `tfsdk:"default_forum_layout"`
 	DefaultReactionEmojiID        types.String `tfsdk:"default_reaction_emoji_id"`
-	DefaultReactionEmojiNme       types.String `tfsdk:"default_reaction_emoji_name"`
+	DefaultReactionEmojiName      types.String `tfsdk:"default_reaction_emoji_name"`
 	AvailableTags                 types.List   `tfsdk:"available_tags"`
 	DefaultThreadRateLimitPerUser types.Int64  `tfsdk:"default_thread_rate_limit_per_user"`
 	SyncPermsWithCategory         types.Bool   `tfsdk:"sync_perms_with_category"`
@@ -118,6 +115,9 @@ type forumChannelResourceModel struct {
 
 func (r *forumChannelResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_forum_channel"
+	if r.kind == channelTypeMedia {
+		resp.TypeName = req.ProviderTypeName + "_media_channel"
+	}
 }
 
 func (r *forumChannelResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
@@ -131,6 +131,13 @@ func (r *forumChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 			"matching is on the keys alone and reordering, renaming and inserting are all safe. Move the list in " +
 			"that first apply and the plan fails rather than attaching an id to the wrong tag.",
 		Attributes: map[string]schema.Attribute{
+			"flags":               channelFlagsAttribute(),
+			"is_spoiler_channel":  spoilerChannelAttribute(),
+			"rate_limit_per_user": slowmodeAttribute(),
+			"default_auto_archive_duration": schema.Int64Attribute{
+				Optional: true, Computed: true, Validators: []validator.Int64{int64OneOf(60, 1440, 4320, 10080)},
+				MarkdownDescription: "Default minutes of inactivity before posts are archived (60, 1440, 4320 or 10080).",
+			},
 			"server_id": schema.StringAttribute{
 				MarkdownDescription: "Snowflake ID of the guild.",
 				Required:            true,
@@ -143,7 +150,7 @@ func (r *forumChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 			},
 			"name":     schema.StringAttribute{MarkdownDescription: "Channel name.", Required: true},
 			"category": schema.StringAttribute{MarkdownDescription: "Snowflake ID of the parent category.", Optional: true},
-			"topic":    schema.StringAttribute{MarkdownDescription: "Forum guidelines (the channel topic).", Optional: true},
+			"topic":    schema.StringAttribute{MarkdownDescription: "Post guidelines (the channel topic, up to 4096 characters).", Optional: true},
 			"nsfw": schema.BoolAttribute{
 				MarkdownDescription: "Whether the channel is age-restricted.",
 				Optional:            true,
@@ -173,7 +180,7 @@ func (r *forumChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 			"default_reaction_emoji_id":   schema.StringAttribute{MarkdownDescription: "Snowflake ID of the default reaction emoji (custom emoji).", Optional: true},
 			"default_reaction_emoji_name": schema.StringAttribute{MarkdownDescription: "Unicode emoji used as the default reaction.", Optional: true},
 			"available_tags": schema.ListNestedAttribute{
-				MarkdownDescription: "Tags that can be applied to posts in the forum. Each tag carries a caller-chosen `key` that identifies it across applies.",
+				MarkdownDescription: "Up to 20 tags that can be applied to posts in this channel. To remove all tags, configure an empty list. Each tag carries a caller-chosen `key` that identifies it across applies.",
 				Optional:            true,
 				Computed:            true,
 				Validators:          []validator.List{uniqueNestedKey("tag")},
@@ -196,12 +203,7 @@ func (r *forumChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 					},
 				},
 			},
-			"default_thread_rate_limit_per_user": schema.Int64Attribute{
-				MarkdownDescription: "Default slowmode (seconds) for new posts in the forum.",
-				Optional:            true,
-				Computed:            true,
-				PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
-			},
+			"default_thread_rate_limit_per_user": threadSlowmodeAttribute(),
 			"sync_perms_with_category": schema.BoolAttribute{
 				MarkdownDescription: "When true, the channel's permission overwrites are synced to its parent category on create/update.",
 				Optional:            true,
@@ -209,32 +211,50 @@ func (r *forumChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 				Default:             booldefault.StaticBool(false),
 			},
 			"require_tag": schema.BoolAttribute{
-				MarkdownDescription: "Whether a post created in the forum must carry at least one tag (the " +
-					"`REQUIRE_TAG` channel flag). Only that bit of the channel's `flags` is written; every other " +
-					"flag is left as Discord has it. Omit it to leave the setting unmanaged — it is still read, so " +
-					"a toggle made by hand in the Discord client shows up as drift once you set it. While it is " +
-					"`true`, a `discord_forum_post` into this forum must set at least one entry in `tags`, or " +
-					"Discord rejects the create.",
-				Optional:      true,
-				Computed:      true,
-				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+				MarkdownDescription: "Require at least one tag when creating a post (`REQUIRE_TAG`). Leave unset to keep Discord's value. When enabled, `discord_forum_post` must include at least one tag.",
+				Optional:            true, Computed: true,
 			},
 			"permissions": channelPermissionsAttribute(),
 		},
 	}
+	if r.kind == channelTypeMedia {
+		resp.Schema.MarkdownDescription = "Manages a media channel (`GUILD_MEDIA`) and its post settings. Discord accepts `nsfw` on a subsequent update, so the provider applies that setting immediately after creation. Import with the channel ID. When adopting existing tags, add keys without changing their order or names, then apply before editing them."
+		delete(resp.Schema.Attributes, "default_forum_layout")
+		resp.Schema.Attributes["hide_media_download_options"] = schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Hide embedded media download options (`HIDE_MEDIA_DOWNLOAD_OPTIONS`). This is a presentation setting, not access control."}
+	}
 }
 
 func (r *forumChannelResource) ConfigValidators(context.Context) []resource.ConfigValidator {
-	return channelPermissionsConfigValidators()
+	return append(channelPermissionsConfigValidators(), guildChannelValidator{kind: r.kind})
 }
 
-// withRequireTag returns the live channel flags with the REQUIRE_TAG bit set or
-// cleared, every other bit untouched.
-func withRequireTag(live int64, on bool) int64 {
-	if on {
-		return live | forumChannelFlagRequireTag
+func (r *forumChannelResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	model := r.model()
+	resp.Diagnostics.Append(req.Config.Get(ctx, model)...)
+	if resp.Diagnostics.HasError() {
+		return
 	}
-	return live &^ forumChannelFlagRequireTag
+	m := model.fields()
+	if known(m.DefaultReactionEmojiID) && known(m.DefaultReactionEmojiName) {
+		resp.Diagnostics.AddAttributeError(path.Root("default_reaction_emoji_name"), "Conflicting default reaction", "Use one of default_reaction_emoji_id and default_reaction_emoji_name.")
+	}
+	tags := m.AvailableTags.Elements()
+	if len(tags) > 20 {
+		resp.Diagnostics.AddAttributeError(path.Root("available_tags"), "Too many tags", "A channel can have up to 20 tags.")
+	}
+	for i, t := range tags {
+		if !known(t) {
+			continue
+		}
+		values := t.(types.Object).Attributes()
+		at := path.Root("available_tags").AtListIndex(i)
+		if known(values["emoji_id"]) && known(values["emoji_name"]) {
+			resp.Diagnostics.AddAttributeError(at, "Conflicting tag emoji", "Use one of emoji_id and emoji_name.")
+		}
+		if name := values["name"].(types.String); known(name) && (name.ValueString() == "" || utf8.RuneCountInString(name.ValueString()) > 20) {
+			resp.Diagnostics.AddAttributeError(at.AtName("name"), "Invalid tag name", "A tag name must have 1–20 characters.")
+		}
+	}
 }
 
 func (r *forumChannelResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -250,13 +270,20 @@ func (r *forumChannelResource) Configure(_ context.Context, req resource.Configu
 }
 
 // body builds the create/update payload from the plan.
-func (r *forumChannelResource) body(ctx context.Context, m *forumChannelResourceModel, diags *[]error) map[string]any {
-	body := map[string]any{"name": m.Name.ValueString(), "type": channelTypeForum}
+func (r *forumChannelResource) body(ctx context.Context, model postChannelModel, diags *diag.Diagnostics) map[string]any {
+	m := model.fields()
+	body := map[string]any{"name": m.Name.ValueString(), "type": r.kind}
+	if known(m.RateLimitPerUser) {
+		body["rate_limit_per_user"] = m.RateLimitPerUser.ValueInt64()
+	}
+	if known(m.DefaultAutoArchiveDuration) && m.DefaultAutoArchiveDuration.ValueInt64() != 0 {
+		body["default_auto_archive_duration"] = m.DefaultAutoArchiveDuration.ValueInt64()
+	}
 	if v := m.Category; !v.IsNull() && !v.IsUnknown() {
-		body["parent_id"] = v.ValueString()
+		body["parent_id"] = nullableText(v)
 	}
 	if v := m.Topic; !v.IsNull() && !v.IsUnknown() {
-		body["topic"] = v.ValueString()
+		body["topic"] = nullableText(v)
 	}
 	if v := m.NSFW; !v.IsNull() && !v.IsUnknown() {
 		body["nsfw"] = v.ValueBool()
@@ -267,23 +294,23 @@ func (r *forumChannelResource) body(ctx context.Context, m *forumChannelResource
 	if v := m.DefaultSortOrder; !v.IsNull() && !v.IsUnknown() {
 		body["default_sort_order"] = v.ValueInt64()
 	}
-	if v := m.DefaultForumLayout; !v.IsNull() && !v.IsUnknown() {
-		body["default_forum_layout"] = v.ValueInt64()
+	if forum, ok := model.(*forumChannelResourceModel); ok && known(forum.DefaultForumLayout) {
+		body["default_forum_layout"] = forum.DefaultForumLayout.ValueInt64()
 	}
 	if v := m.DefaultThreadRateLimitPerUser; !v.IsNull() && !v.IsUnknown() {
 		body["default_thread_rate_limit_per_user"] = v.ValueInt64()
 	}
 	if (!m.DefaultReactionEmojiID.IsNull() && !m.DefaultReactionEmojiID.IsUnknown()) ||
-		(!m.DefaultReactionEmojiNme.IsNull() && !m.DefaultReactionEmojiNme.IsUnknown()) {
+		(!m.DefaultReactionEmojiName.IsNull() && !m.DefaultReactionEmojiName.IsUnknown()) {
 		body["default_reaction_emoji"] = map[string]any{
 			"emoji_id":   strPtrOrNil(m.DefaultReactionEmojiID),
-			"emoji_name": strPtrOrNil(m.DefaultReactionEmojiNme),
+			"emoji_name": strPtrOrNil(m.DefaultReactionEmojiName),
 		}
 	}
 	if !m.AvailableTags.IsNull() && !m.AvailableTags.IsUnknown() {
 		var tags []forumTagModel
 		if d := m.AvailableTags.ElementsAs(ctx, &tags, false); d.HasError() {
-			*diags = append(*diags, fmt.Errorf("reading available_tags"))
+			diags.Append(d...)
 		} else {
 			wire := make([]map[string]any, 0, len(tags))
 			for _, t := range tags {
@@ -305,36 +332,37 @@ func (r *forumChannelResource) body(ctx context.Context, m *forumChannelResource
 }
 
 func (r *forumChannelResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan forumChannelResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	model := r.model()
+	plan := model.fields()
+	resp.Diagnostics.Append(req.Plan.Get(ctx, model)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	var berr []error
-	body := r.body(ctx, &plan, &berr)
-	if len(berr) > 0 {
-		resp.Diagnostics.AddError("Invalid forum channel configuration", berr[0].Error())
+	body := r.body(ctx, model, &resp.Diagnostics)
+	if r.kind == channelTypeMedia {
+		delete(body, "nsfw")
+	}
+	setChannelFlags(ctx, r.client, "", req.Config, body, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
 		return
 	}
-	if setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
-		return
-	}
-	var created forumChannelWire
+	var created channelAttributes
 	if err := r.client.Write(ctx, "POST", guildChannelsPath(plan.ServerID.ValueString()), body, &created); err != nil {
-		resp.Diagnostics.AddError("Unable to create Discord forum channel", err.Error())
+		resp.Diagnostics.AddError("Unable to create Discord forum or media channel", err.Error())
+		return
+	}
+	if !rememberChannel(ctx, resp, created, plan.ServerID, r.kind) {
 		return
 	}
 	plan.ID = types.StringValue(created.ID)
 
-	// Discord's create-channel call takes no flags, so REQUIRE_TAG is set on the
-	// new channel with a follow-up PATCH, built from the flags it was created with.
-	if v := plan.RequireTag; !v.IsNull() && !v.IsUnknown() {
-		if want := withRequireTag(created.Flags, v.ValueBool()); want != created.Flags {
-			if err := r.client.Write(ctx, "PATCH", channelPath(created.ID), map[string]any{"flags": want}, nil); err != nil {
-				resp.Diagnostics.AddError("Unable to set require_tag on Discord forum channel", err.Error())
-				return
-			}
+	// Create Guild Channel omits GUILD_MEDIA from the documented NSFW
+	// channel types. Modify Channel accepts it. Preserve identity on failure.
+	if r.kind == channelTypeMedia && plan.NSFW.ValueBool() {
+		if err := r.client.Write(ctx, "PATCH", channelPath(created.ID), map[string]any{"nsfw": true}, nil); err != nil {
+			resp.Diagnostics.AddError("Media channel created without age restriction", "The channel exists. Apply the age restriction before posting. "+err.Error())
+			return
 		}
 	}
 
@@ -345,59 +373,45 @@ func (r *forumChannelResource) Create(ctx context.Context, req resource.CreateRe
 		}
 	}
 
-	if err := r.readInto(ctx, &plan); err != nil {
-		resp.Diagnostics.AddError("Unable to read forum channel after create", err.Error())
+	if err := r.readInto(ctx, model); err != nil {
+		resp.Diagnostics.AddError("Unable to read forum or media channel after create", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
 }
 
 func (r *forumChannelResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-	var state forumChannelResourceModel
-	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	model := r.model()
+	resp.Diagnostics.Append(req.State.Get(ctx, model)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.readInto(ctx, &state); err != nil {
+	if err := r.readInto(ctx, model); err != nil {
 		if notFound(err) {
 			resp.State.RemoveResource(ctx)
 			return
 		}
-		resp.Diagnostics.AddError("Unable to read Discord forum channel", err.Error())
+		resp.Diagnostics.AddError("Unable to read Discord forum or media channel", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
 }
 
 func (r *forumChannelResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan forumChannelResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	model := r.model()
+	plan := model.fields()
+	resp.Diagnostics.Append(req.Plan.Get(ctx, model)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	var berr []error
-	body := r.body(ctx, &plan, &berr)
-	if len(berr) > 0 {
-		resp.Diagnostics.AddError("Invalid forum channel configuration", berr[0].Error())
+	body := r.body(ctx, model, &resp.Diagnostics)
+	prepareChannelUpdate(ctx, r.client, req, plan.ID.ValueString(), body, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
 		return
-	}
-	if setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
-		return
-	}
-	// flags is a whole bitfield: read the live value so only REQUIRE_TAG changes.
-	if v := plan.RequireTag; !v.IsNull() && !v.IsUnknown() {
-		var live forumChannelWire
-		if err := r.client.Get(ctx, channelPath(plan.ID.ValueString()), &live); err != nil {
-			resp.Diagnostics.AddError("Unable to read Discord forum channel flags", err.Error())
-			return
-		}
-		if want := withRequireTag(live.Flags, v.ValueBool()); want != live.Flags {
-			body["flags"] = want
-		}
 	}
 	if err := r.client.Write(ctx, "PATCH", channelPath(plan.ID.ValueString()), body, nil); err != nil {
-		resp.Diagnostics.AddError("Unable to update Discord forum channel", err.Error())
+		resp.Diagnostics.AddError("Unable to update Discord forum or media channel", err.Error())
 		return
 	}
 	if plan.SyncPermsWithCategory.ValueBool() && !plan.Category.IsNull() {
@@ -407,40 +421,46 @@ func (r *forumChannelResource) Update(ctx context.Context, req resource.UpdateRe
 		}
 	}
 
-	if err := r.readInto(ctx, &plan); err != nil {
-		resp.Diagnostics.AddError("Unable to read forum channel after update", err.Error())
+	if err := r.readInto(ctx, model); err != nil {
+		resp.Diagnostics.AddError("Unable to read forum or media channel after update", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
 }
 
 func (r *forumChannelResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-	var state forumChannelResourceModel
-	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	model := r.model()
+	resp.Diagnostics.Append(req.State.Get(ctx, model)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.client.Delete(ctx, channelPath(state.ID.ValueString())); err != nil && !notFound(err) {
-		resp.Diagnostics.AddError("Unable to delete Discord forum channel", err.Error())
+	if err := r.client.Delete(ctx, channelPath(model.fields().ID.ValueString())); err != nil && !notFound(err) {
+		resp.Diagnostics.AddError("Unable to delete Discord forum or media channel", err.Error())
 	}
 }
 
 // ImportState accepts the channel id.
 func (r *forumChannelResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+	importGuildChannel(ctx, req, resp)
 }
 
-func (r *forumChannelResource) readInto(ctx context.Context, m *forumChannelResourceModel) error {
-	var a forumChannelWire
-	if err := r.client.Get(ctx, channelPath(m.ID.ValueString()), &a); err != nil {
+func (r *forumChannelResource) readInto(ctx context.Context, model postChannelModel) error {
+	m := model.fields()
+	a, err := readChannel(ctx, r.client, m.ID.ValueString())
+	if err != nil {
 		return err
 	}
-	if a.GuildID != nil {
-		m.ServerID = types.StringValue(*a.GuildID)
+	if err := verifyGuildChannel(a, m.ID.ValueString(), m.ServerID.ValueString(), r.kind); err != nil {
+		return err
 	}
+	m.ServerID = types.StringValue(*a.GuildID)
+	m.Flags = types.Int64Value(a.Flags)
+	m.IsSpoilerChannel = types.BoolValue(a.Flags&channelFlagSpoiler != 0)
+	m.RateLimitPerUser = types.Int64Value(a.RateLimitPerUser)
+	m.DefaultAutoArchiveDuration = types.Int64Value(a.DefaultAutoArchiveDuration)
 	m.Name = types.StringPointerValue(a.Name)
-	m.Category = types.StringPointerValue(a.ParentID)
-	m.Topic = types.StringPointerValue(a.Topic)
+	m.Category = keepClearedText(m.Category, a.ParentID)
+	m.Topic = keepClearedText(m.Topic, a.Topic)
 	m.NSFW = types.BoolValue(a.NSFW)
 	m.Position = types.Int64Value(a.Position)
 	if a.DefaultSortOrder != nil {
@@ -448,15 +468,20 @@ func (r *forumChannelResource) readInto(ctx context.Context, m *forumChannelReso
 	} else {
 		m.DefaultSortOrder = types.Int64Null()
 	}
-	m.DefaultForumLayout = types.Int64Value(a.DefaultForumLayout)
+	switch dest := model.(type) {
+	case *forumChannelResourceModel:
+		dest.DefaultForumLayout = types.Int64Value(a.DefaultForumLayout)
+	case *mediaChannelResourceModel:
+		dest.HideMediaDownloadOptions = types.BoolValue(a.Flags&channelFlagHideMediaDownloads != 0)
+	}
 	m.DefaultThreadRateLimitPerUser = types.Int64Value(a.DefaultThreadRateLimitPerUser)
 	m.RequireTag = types.BoolValue(a.Flags&forumChannelFlagRequireTag != 0)
 	if a.DefaultReactionEmoji != nil {
 		m.DefaultReactionEmojiID = types.StringPointerValue(a.DefaultReactionEmoji.EmojiID)
-		m.DefaultReactionEmojiNme = types.StringPointerValue(a.DefaultReactionEmoji.EmojiName)
+		m.DefaultReactionEmojiName = types.StringPointerValue(a.DefaultReactionEmoji.EmojiName)
 	} else {
 		m.DefaultReactionEmojiID = types.StringNull()
-		m.DefaultReactionEmojiNme = types.StringNull()
+		m.DefaultReactionEmojiName = types.StringNull()
 	}
 
 	// Read the keys out of the value being refreshed before overwriting it —

@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -40,59 +41,108 @@ type managedServerResource struct {
 
 // guildAttributes mirrors the fields of a Discord guild object this resource maps.
 type guildAttributes struct {
-	Name                        string   `json:"name"`
-	Description                 *string  `json:"description"`
-	Region                      *string  `json:"region"`
-	OwnerID                     string   `json:"owner_id"`
-	AfkChannelID                *string  `json:"afk_channel_id"`
-	AfkTimeout                  int64    `json:"afk_timeout"`
-	DefaultMessageNotifications int64    `json:"default_message_notifications"`
-	ExplicitContentFilter       int64    `json:"explicit_content_filter"`
-	VerificationLevel           int64    `json:"verification_level"`
-	Icon                        *string  `json:"icon"`
-	Splash                      *string  `json:"splash"`
-	Banner                      *string  `json:"banner"`
-	DiscoverySplash             *string  `json:"discovery_splash"`
-	SystemChannelID             *string  `json:"system_channel_id"`
-	RulesChannelID              *string  `json:"rules_channel_id"`
-	PublicUpdatesChannelID      *string  `json:"public_updates_channel_id"`
-	SafetyAlertsChannelID       *string  `json:"safety_alerts_channel_id"`
-	SystemChannelFlags          int64    `json:"system_channel_flags"`
-	PreferredLocale             string   `json:"preferred_locale"`
-	PremiumProgressBarEnabled   bool     `json:"premium_progress_bar_enabled"`
-	Features                    []string `json:"features"`
-	VanityURLCode               *string  `json:"vanity_url_code"`
+	ID                                     string         `json:"id"`
+	ApproximateMemberCount                 *int64         `json:"approximate_member_count"`
+	ApproximatePresenceCount               *int64         `json:"approximate_presence_count"`
+	Incidents                              guildIncidents `json:"incidents_data"`
+	Roles                                  []guildAssetID `json:"roles"`
+	Emojis                                 []guildAssetID `json:"emojis"`
+	Stickers                               []guildAssetID `json:"stickers"`
+	ApplicationID                          *string        `json:"application_id"`
+	MFALevel                               *int64         `json:"mfa_level"`
+	NSFWLevel                              *int64         `json:"nsfw_level"`
+	PremiumTier                            *int64         `json:"premium_tier"`
+	PremiumSubscriptionCount               *int64         `json:"premium_subscription_count"`
+	MaxPresences                           *int64         `json:"max_presences"`
+	MaxMembers                             *int64         `json:"max_members"`
+	MaxVideoChannelUsers                   *int64         `json:"max_video_channel_users"`
+	MaxStageVideoChannelUsers              *int64         `json:"max_stage_video_channel_users"`
+	WidgetEnabled                          *bool          `json:"widget_enabled"`
+	WidgetChannelID                        *string        `json:"widget_channel_id"`
+	HomeHeader                             *string        `json:"home_header"`
+	PremiumProgressBarEnabledUserUpdatedAt *string        `json:"premium_progress_bar_enabled_user_updated_at"`
+	Name                                   string         `json:"name"`
+	Description                            *string        `json:"description"`
+	Region                                 *string        `json:"region"`
+	OwnerID                                string         `json:"owner_id"`
+	AfkChannelID                           *string        `json:"afk_channel_id"`
+	AfkTimeout                             int64          `json:"afk_timeout"`
+	DefaultMessageNotifications            int64          `json:"default_message_notifications"`
+	ExplicitContentFilter                  int64          `json:"explicit_content_filter"`
+	VerificationLevel                      int64          `json:"verification_level"`
+	Icon                                   *string        `json:"icon"`
+	Splash                                 *string        `json:"splash"`
+	Banner                                 *string        `json:"banner"`
+	DiscoverySplash                        *string        `json:"discovery_splash"`
+	SystemChannelID                        *string        `json:"system_channel_id"`
+	RulesChannelID                         *string        `json:"rules_channel_id"`
+	PublicUpdatesChannelID                 *string        `json:"public_updates_channel_id"`
+	SafetyAlertsChannelID                  *string        `json:"safety_alerts_channel_id"`
+	SystemChannelFlags                     int64          `json:"system_channel_flags"`
+	PreferredLocale                        string         `json:"preferred_locale"`
+	PremiumProgressBarEnabled              bool           `json:"premium_progress_bar_enabled"`
+	Features                               []string       `json:"features"`
+	VanityURLCode                          *string        `json:"vanity_url_code"`
+}
+
+type guildIncidents struct {
+	InvitesDisabledUntil *string `json:"invites_disabled_until"`
+	DMsDisabledUntil     *string `json:"dms_disabled_until"`
+	DMSpamDetectedAt     *string `json:"dm_spam_detected_at"`
+	RaidDetectedAt       *string `json:"raid_detected_at"`
+}
+
+type guildAssetID struct {
+	ID string `json:"id"`
 }
 
 type managedServerResourceModel struct {
-	ServerID                    types.String `tfsdk:"server_id"`
-	ID                          types.String `tfsdk:"id"`
-	Name                        types.String `tfsdk:"name"`
-	Description                 types.String `tfsdk:"description"`
-	Region                      types.String `tfsdk:"region"`
-	OwnerID                     types.String `tfsdk:"owner_id"`
-	AfkChannelID                types.String `tfsdk:"afk_channel_id"`
-	AfkTimeout                  types.Int64  `tfsdk:"afk_timeout"`
-	DefaultMessageNotifications types.Int64  `tfsdk:"default_message_notifications"`
-	ExplicitContentFilter       types.Int64  `tfsdk:"explicit_content_filter"`
-	VerificationLevel           types.Int64  `tfsdk:"verification_level"`
-	IconDataURI                 types.String `tfsdk:"icon_data_uri"`
-	IconHash                    types.String `tfsdk:"icon_hash"`
-	SplashDataURI               types.String `tfsdk:"splash_data_uri"`
-	SplashHash                  types.String `tfsdk:"splash_hash"`
-	BannerDataURI               types.String `tfsdk:"banner_data_uri"`
-	BannerHash                  types.String `tfsdk:"banner_hash"`
-	DiscoverySplashDataURI      types.String `tfsdk:"discovery_splash_data_uri"`
-	DiscoverySplashHash         types.String `tfsdk:"discovery_splash_hash"`
-	SystemChannelID             types.String `tfsdk:"system_channel_id"`
-	RulesChannelID              types.String `tfsdk:"rules_channel_id"`
-	PublicUpdatesChannelID      types.String `tfsdk:"public_updates_channel_id"`
-	SafetyAlertsChannelID       types.String `tfsdk:"safety_alerts_channel_id"`
-	SystemChannelFlags          types.Int64  `tfsdk:"system_channel_flags"`
-	PreferredLocale             types.String `tfsdk:"preferred_locale"`
-	PremiumProgressBarEnabled   types.Bool   `tfsdk:"premium_progress_bar_enabled"`
-	Features                    types.Set    `tfsdk:"features"`
-	VanityURLCode               types.String `tfsdk:"vanity_url_code"`
+	HomeHeaderDataURI                      types.String `tfsdk:"home_header_data_uri"`
+	Community                              types.Bool   `tfsdk:"community"`
+	Discoverable                           types.Bool   `tfsdk:"discoverable"`
+	InvitesDisabled                        types.Bool   `tfsdk:"invites_disabled"`
+	RaidAlertsDisabled                     types.Bool   `tfsdk:"raid_alerts_disabled"`
+	ApplicationID                          types.String `tfsdk:"application_id"`
+	MFALevel                               types.Int64  `tfsdk:"mfa_level"`
+	NSFWLevel                              types.Int64  `tfsdk:"nsfw_level"`
+	PremiumTier                            types.Int64  `tfsdk:"premium_tier"`
+	PremiumSubscriptionCount               types.Int64  `tfsdk:"premium_subscription_count"`
+	MaxPresences                           types.Int64  `tfsdk:"max_presences"`
+	MaxMembers                             types.Int64  `tfsdk:"max_members"`
+	MaxVideoChannelUsers                   types.Int64  `tfsdk:"max_video_channel_users"`
+	MaxStageVideoChannelUsers              types.Int64  `tfsdk:"max_stage_video_channel_users"`
+	WidgetEnabled                          types.Bool   `tfsdk:"widget_enabled"`
+	WidgetChannelID                        types.String `tfsdk:"widget_channel_id"`
+	HomeHeaderHash                         types.String `tfsdk:"home_header_hash"`
+	PremiumProgressBarEnabledUserUpdatedAt types.String `tfsdk:"premium_progress_bar_enabled_user_updated_at"`
+	ServerID                               types.String `tfsdk:"server_id"`
+	ID                                     types.String `tfsdk:"id"`
+	Name                                   types.String `tfsdk:"name"`
+	Description                            types.String `tfsdk:"description"`
+	Region                                 types.String `tfsdk:"region"`
+	OwnerID                                types.String `tfsdk:"owner_id"`
+	AfkChannelID                           types.String `tfsdk:"afk_channel_id"`
+	AfkTimeout                             types.Int64  `tfsdk:"afk_timeout"`
+	DefaultMessageNotifications            types.Int64  `tfsdk:"default_message_notifications"`
+	ExplicitContentFilter                  types.Int64  `tfsdk:"explicit_content_filter"`
+	VerificationLevel                      types.Int64  `tfsdk:"verification_level"`
+	IconDataURI                            types.String `tfsdk:"icon_data_uri"`
+	IconHash                               types.String `tfsdk:"icon_hash"`
+	SplashDataURI                          types.String `tfsdk:"splash_data_uri"`
+	SplashHash                             types.String `tfsdk:"splash_hash"`
+	BannerDataURI                          types.String `tfsdk:"banner_data_uri"`
+	BannerHash                             types.String `tfsdk:"banner_hash"`
+	DiscoverySplashDataURI                 types.String `tfsdk:"discovery_splash_data_uri"`
+	DiscoverySplashHash                    types.String `tfsdk:"discovery_splash_hash"`
+	SystemChannelID                        types.String `tfsdk:"system_channel_id"`
+	RulesChannelID                         types.String `tfsdk:"rules_channel_id"`
+	PublicUpdatesChannelID                 types.String `tfsdk:"public_updates_channel_id"`
+	SafetyAlertsChannelID                  types.String `tfsdk:"safety_alerts_channel_id"`
+	SystemChannelFlags                     types.Int64  `tfsdk:"system_channel_flags"`
+	PreferredLocale                        types.String `tfsdk:"preferred_locale"`
+	PremiumProgressBarEnabled              types.Bool   `tfsdk:"premium_progress_bar_enabled"`
+	Features                               types.Set    `tfsdk:"features"`
+	VanityURLCode                          types.String `tfsdk:"vanity_url_code"`
 }
 
 func (r *managedServerResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -105,7 +155,6 @@ func (r *managedServerResource) Schema(_ context.Context, _ resource.SchemaReque
 			MarkdownDescription: desc,
 			Optional:            true,
 			Computed:            true,
-			PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 		}
 	}
 	optComputedInt := func(desc string, vs ...validator.Int64) schema.Int64Attribute {
@@ -118,6 +167,10 @@ func (r *managedServerResource) Schema(_ context.Context, _ resource.SchemaReque
 		}
 	}
 
+	region := optComputedStr("Legacy voice region ID. Use `rtc_region` on voice and stage channels.")
+	region.DeprecationMessage = "Discord deprecated the guild-wide region. Set rtc_region on each voice or stage channel instead."
+	owner := optComputedStr("Current owner ID. A configured value only checks that the owner matches. Bots cannot transfer ownership.")
+	owner.DeprecationMessage = "Remove owner_id from configuration. To reference the owner, use data.discord_server.<name>.owner_id."
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages the settings of an **existing** Discord guild (server). A bot cannot create or " +
 			"delete a guild, so this resource adopts a live guild: import it first, then manage its settings. " +
@@ -135,8 +188,8 @@ func (r *managedServerResource) Schema(_ context.Context, _ resource.SchemaReque
 			},
 			"name":                          optComputedStr("Guild name."),
 			"description":                   optComputedStr("Guild description (Community guilds)."),
-			"region":                        optComputedStr("Voice region id (deprecated by Discord; channel-level now)."),
-			"owner_id":                      optComputedStr("Snowflake ID of the guild owner. Changing it transfers ownership (only possible if the bot is the current owner)."),
+			"region":                        region,
+			"owner_id":                      owner,
 			"afk_channel_id":                optComputedStr("Snowflake ID of the AFK voice channel."),
 			"afk_timeout":                   optComputedInt("AFK timeout in seconds (60, 300, 900, 1800 or 3600).", int64OneOf(60, 300, 900, 1800, 3600)),
 			"default_message_notifications": optComputedInt("Default message notification level (`0` = all messages, `1` = only mentions).", int64OneOf(0, 1)),
@@ -161,21 +214,39 @@ func (r *managedServerResource) Schema(_ context.Context, _ resource.SchemaReque
 				MarkdownDescription: "Discovery splash image as a base64 data URI (Discoverable guilds). Write-only; see `icon_data_uri`.",
 				Optional:            true,
 			},
-			"discovery_splash_hash":        schema.StringAttribute{MarkdownDescription: "Current discovery splash hash.", Computed: true},
-			"system_channel_id":            optComputedStr("Snowflake ID of the system message channel."),
-			"rules_channel_id":             optComputedStr("Snowflake ID of the rules channel (Community guilds)."),
-			"public_updates_channel_id":    optComputedStr("Snowflake ID of the public updates channel (Community guilds)."),
-			"safety_alerts_channel_id":     optComputedStr("Snowflake ID of the safety alerts channel (Community guilds)."),
-			"system_channel_flags":         optComputedInt("System channel flags bitfield (e.g. suppress join / boost notifications)."),
-			"preferred_locale":             optComputedStr("Preferred locale of a Community guild (e.g. `en-US`)."),
-			"premium_progress_bar_enabled": schema.BoolAttribute{MarkdownDescription: "Whether the boost progress bar is shown.", Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
+			"discovery_splash_hash":                        schema.StringAttribute{MarkdownDescription: "Current discovery splash hash.", Computed: true},
+			"system_channel_id":                            optComputedStr("Snowflake ID of the system message channel."),
+			"rules_channel_id":                             optComputedStr("Snowflake ID of the rules channel (Community guilds)."),
+			"public_updates_channel_id":                    optComputedStr("Snowflake ID of the public updates channel (Community guilds)."),
+			"safety_alerts_channel_id":                     optComputedStr("Snowflake ID of the safety alerts channel (Community guilds)."),
+			"system_channel_flags":                         optComputedInt("System channel flags bitfield (e.g. suppress join / boost notifications)."),
+			"preferred_locale":                             optComputedStr("Preferred locale of a Community guild (e.g. `en-US`)."),
+			"premium_progress_bar_enabled":                 schema.BoolAttribute{MarkdownDescription: "Whether the boost progress bar is shown.", Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
+			"home_header_data_uri":                         schema.StringAttribute{Optional: true, MarkdownDescription: "Guild home header image as a base64 data URI. Write-only input from Discord's v10 OpenAPI schema. An empty string clears the image."},
+			"community":                                    schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Enable Community features. Changing this requires `ADMINISTRATOR`. Configure the rules and public updates channels as appropriate. Omit to leave unmanaged."},
+			"discoverable":                                 schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "List the guild publicly. Changing this requires `ADMINISTRATOR` and the discovery requirements must be met. Omit to leave unmanaged."},
+			"invites_disabled":                             schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Pause access through invitations. Requires `MANAGE_GUILD`. Omit to leave unmanaged."},
+			"raid_alerts_disabled":                         schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Disable join raid alerts in the safety alerts channel. Requires `MANAGE_GUILD`. Omit to leave unmanaged."},
+			"application_id":                               schema.StringAttribute{Computed: true, MarkdownDescription: "ID of the application that created the guild, if any."},
+			"mfa_level":                                    schema.Int64Attribute{Computed: true, MarkdownDescription: "MFA requirement for moderation actions."},
+			"nsfw_level":                                   schema.Int64Attribute{Computed: true, MarkdownDescription: "Guild age-restriction level."},
+			"premium_tier":                                 schema.Int64Attribute{Computed: true, MarkdownDescription: "Server Boost tier."},
+			"premium_subscription_count":                   schema.Int64Attribute{Computed: true, MarkdownDescription: "Current number of boosts."},
+			"max_presences":                                schema.Int64Attribute{Computed: true, MarkdownDescription: "Maximum number of presences, when available."},
+			"max_members":                                  schema.Int64Attribute{Computed: true, MarkdownDescription: "Maximum number of guild members."},
+			"max_video_channel_users":                      schema.Int64Attribute{Computed: true, MarkdownDescription: "Maximum participants in video channels."},
+			"max_stage_video_channel_users":                schema.Int64Attribute{Computed: true, MarkdownDescription: "Maximum video participants in stage channels."},
+			"widget_enabled":                               schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether the guild widget is enabled."},
+			"widget_channel_id":                            schema.StringAttribute{Computed: true, MarkdownDescription: "Channel selected for widget invites."},
+			"home_header_hash":                             schema.StringAttribute{Computed: true, MarkdownDescription: "Guild home header image hash."},
+			"premium_progress_bar_enabled_user_updated_at": schema.StringAttribute{Computed: true, MarkdownDescription: "When a user last updated the boost progress bar setting."},
 			"features": schema.SetAttribute{
-				MarkdownDescription: "Enabled guild feature flags (e.g. `COMMUNITY`, `NEWS`, `BANNER`). Read-only — Discord mixes mutable and immutable features, so toggling them (e.g. enabling Community) is not exposed here.",
+				MarkdownDescription: "All enabled features. Configure individual switches to manage only those flags and preserve every other feature.",
 				ElementType:         types.StringType,
 				Computed:            true,
 			},
 			"vanity_url_code": schema.StringAttribute{
-				MarkdownDescription: "The guild's vanity invite code (Boost level 3). Read-only — Discord has no API to set it; surfaced here so it can be referenced.",
+				MarkdownDescription: "Read-only vanity invite code when available. Use `discord_guild_vanity_url` for its usage count.",
 				Computed:            true,
 			},
 		},
@@ -201,16 +272,13 @@ func (r *managedServerResource) buildBody(m *managedServerResourceModel) map[str
 		body["name"] = v.ValueString()
 	}
 	if v := m.Description; !v.IsNull() && !v.IsUnknown() {
-		body["description"] = v.ValueString()
+		body["description"] = nullableText(v)
 	}
 	if v := m.Region; !v.IsNull() && !v.IsUnknown() {
 		body["region"] = v.ValueString()
 	}
-	if v := m.OwnerID; !v.IsNull() && !v.IsUnknown() {
-		body["owner_id"] = v.ValueString()
-	}
 	if v := m.AfkChannelID; !v.IsNull() && !v.IsUnknown() {
-		body["afk_channel_id"] = v.ValueString()
+		body["afk_channel_id"] = nullableText(v)
 	}
 	if v := m.AfkTimeout; !v.IsNull() && !v.IsUnknown() {
 		body["afk_timeout"] = v.ValueInt64()
@@ -224,29 +292,32 @@ func (r *managedServerResource) buildBody(m *managedServerResourceModel) map[str
 	if v := m.VerificationLevel; !v.IsNull() && !v.IsUnknown() {
 		body["verification_level"] = v.ValueInt64()
 	}
+	if known(m.HomeHeaderDataURI) {
+		body["home_header"] = nullableText(m.HomeHeaderDataURI)
+	}
 	if v := m.IconDataURI; !v.IsNull() && !v.IsUnknown() {
-		body["icon"] = v.ValueString()
+		body["icon"] = nullableText(v)
 	}
 	if v := m.SplashDataURI; !v.IsNull() && !v.IsUnknown() {
-		body["splash"] = v.ValueString()
+		body["splash"] = nullableText(v)
 	}
 	if v := m.BannerDataURI; !v.IsNull() && !v.IsUnknown() {
-		body["banner"] = v.ValueString()
+		body["banner"] = nullableText(v)
 	}
 	if v := m.DiscoverySplashDataURI; !v.IsNull() && !v.IsUnknown() {
-		body["discovery_splash"] = v.ValueString()
+		body["discovery_splash"] = nullableText(v)
 	}
 	if v := m.SystemChannelID; !v.IsNull() && !v.IsUnknown() {
-		body["system_channel_id"] = v.ValueString()
+		body["system_channel_id"] = nullableText(v)
 	}
 	if v := m.RulesChannelID; !v.IsNull() && !v.IsUnknown() {
-		body["rules_channel_id"] = v.ValueString()
+		body["rules_channel_id"] = nullableText(v)
 	}
 	if v := m.PublicUpdatesChannelID; !v.IsNull() && !v.IsUnknown() {
-		body["public_updates_channel_id"] = v.ValueString()
+		body["public_updates_channel_id"] = nullableText(v)
 	}
 	if v := m.SafetyAlertsChannelID; !v.IsNull() && !v.IsUnknown() {
-		body["safety_alerts_channel_id"] = v.ValueString()
+		body["safety_alerts_channel_id"] = nullableText(v)
 	}
 	if v := m.SystemChannelFlags; !v.IsNull() && !v.IsUnknown() {
 		body["system_channel_flags"] = v.ValueInt64()
@@ -260,19 +331,73 @@ func (r *managedServerResource) buildBody(m *managedServerResourceModel) map[str
 	return body
 }
 
+// Discord accepts a full features array. Merge only the four documented
+// switches requested by the configuration into a fresh snapshot, never the
+// computed features stored in a possibly stale plan.
+func (r *managedServerResource) apply(ctx context.Context, config *managedServerResourceModel) error {
+	route := "/guilds/" + config.ServerID.ValueString()
+	body := r.buildBody(config)
+	switches := []struct {
+		name  string
+		value types.Bool
+	}{
+		{"COMMUNITY", config.Community},
+		{"DISCOVERABLE", config.Discoverable},
+		{"INVITES_DISABLED", config.InvitesDisabled},
+		{"RAID_ALERTS_DISABLED", config.RaidAlertsDisabled},
+	}
+	needsFeatures := false
+	for _, feature := range switches {
+		needsFeatures = needsFeatures || known(feature.value)
+	}
+	if needsFeatures || known(config.OwnerID) {
+		var current guildAttributes
+		if err := r.client.Get(ctx, route, &current); err != nil {
+			return err
+		}
+		if known(config.OwnerID) && current.OwnerID != config.OwnerID.ValueString() {
+			return fmt.Errorf("owner_id differs from the current guild owner. Bots cannot transfer guild ownership. Remove owner_id from configuration")
+		}
+		if needsFeatures && current.Features == nil {
+			return fmt.Errorf("response omitted the guild features. Refusing to replace an unknown feature list")
+		}
+		features := slices.Clone(current.Features)
+		for _, feature := range switches {
+			if !known(feature.value) {
+				continue
+			}
+			enabled := feature.value.ValueBool()
+			if enabled == slices.Contains(features, feature.name) {
+				continue
+			}
+			if enabled {
+				features = append(features, feature.name)
+			} else {
+				features = slices.DeleteFunc(features, func(flag string) bool { return flag == feature.name })
+			}
+		}
+		if !slices.Equal(current.Features, features) {
+			body["features"] = features
+		}
+	}
+	if len(body) == 0 {
+		return nil
+	}
+	return r.client.Write(ctx, "PATCH", route, body, nil)
+}
+
 func (r *managedServerResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan managedServerResourceModel
+	var plan, config managedServerResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	// Adopt the live guild: apply the configured settings (never POST a new guild).
-	if body := r.buildBody(&plan); len(body) > 0 {
-		if err := r.client.Write(ctx, "PATCH", "/guilds/"+plan.ServerID.ValueString(), body, nil); err != nil {
-			resp.Diagnostics.AddError("Unable to adopt Discord guild", err.Error())
-			return
-		}
+	if err := r.apply(ctx, &config); err != nil {
+		resp.Diagnostics.AddError("Unable to adopt Discord guild", err.Error())
+		return
 	}
 	plan.ID = plan.ServerID
 
@@ -302,17 +427,16 @@ func (r *managedServerResource) Read(ctx context.Context, req resource.ReadReque
 }
 
 func (r *managedServerResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan managedServerResourceModel
+	var plan, config managedServerResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	if body := r.buildBody(&plan); len(body) > 0 {
-		if err := r.client.Write(ctx, "PATCH", "/guilds/"+plan.ServerID.ValueString(), body, nil); err != nil {
-			resp.Diagnostics.AddError("Unable to update Discord guild", err.Error())
-			return
-		}
+	if err := r.apply(ctx, &config); err != nil {
+		resp.Diagnostics.AddError("Unable to update Discord guild", err.Error())
+		return
 	}
 	plan.ID = plan.ServerID
 
@@ -344,10 +468,10 @@ func (r *managedServerResource) readInto(ctx context.Context, m *managedServerRe
 	}
 	m.ID = m.ServerID
 	m.Name = types.StringValue(a.Name)
-	m.Description = types.StringPointerValue(a.Description)
+	m.Description = keepClearedText(m.Description, a.Description)
 	m.Region = types.StringPointerValue(a.Region)
 	m.OwnerID = types.StringValue(a.OwnerID)
-	m.AfkChannelID = types.StringPointerValue(a.AfkChannelID)
+	m.AfkChannelID = keepClearedText(m.AfkChannelID, a.AfkChannelID)
 	m.AfkTimeout = types.Int64Value(a.AfkTimeout)
 	m.DefaultMessageNotifications = types.Int64Value(a.DefaultMessageNotifications)
 	m.ExplicitContentFilter = types.Int64Value(a.ExplicitContentFilter)
@@ -356,10 +480,10 @@ func (r *managedServerResource) readInto(ctx context.Context, m *managedServerRe
 	m.SplashHash = types.StringPointerValue(a.Splash)
 	m.BannerHash = types.StringPointerValue(a.Banner)
 	m.DiscoverySplashHash = types.StringPointerValue(a.DiscoverySplash)
-	m.SystemChannelID = types.StringPointerValue(a.SystemChannelID)
-	m.RulesChannelID = types.StringPointerValue(a.RulesChannelID)
-	m.PublicUpdatesChannelID = types.StringPointerValue(a.PublicUpdatesChannelID)
-	m.SafetyAlertsChannelID = types.StringPointerValue(a.SafetyAlertsChannelID)
+	m.SystemChannelID = keepClearedText(m.SystemChannelID, a.SystemChannelID)
+	m.RulesChannelID = keepClearedText(m.RulesChannelID, a.RulesChannelID)
+	m.PublicUpdatesChannelID = keepClearedText(m.PublicUpdatesChannelID, a.PublicUpdatesChannelID)
+	m.SafetyAlertsChannelID = keepClearedText(m.SafetyAlertsChannelID, a.SafetyAlertsChannelID)
 	m.SystemChannelFlags = types.Int64Value(a.SystemChannelFlags)
 	m.PreferredLocale = types.StringValue(a.PreferredLocale)
 	m.PremiumProgressBarEnabled = types.BoolValue(a.PremiumProgressBarEnabled)
@@ -367,6 +491,23 @@ func (r *managedServerResource) readInto(ctx context.Context, m *managedServerRe
 	if hasErr {
 		return fmt.Errorf("building features state")
 	}
+	m.Community = types.BoolValue(slices.Contains(a.Features, "COMMUNITY"))
+	m.Discoverable = types.BoolValue(slices.Contains(a.Features, "DISCOVERABLE"))
+	m.InvitesDisabled = types.BoolValue(slices.Contains(a.Features, "INVITES_DISABLED"))
+	m.RaidAlertsDisabled = types.BoolValue(slices.Contains(a.Features, "RAID_ALERTS_DISABLED"))
+	m.ApplicationID = types.StringPointerValue(a.ApplicationID)
+	m.MFALevel = types.Int64PointerValue(a.MFALevel)
+	m.NSFWLevel = types.Int64PointerValue(a.NSFWLevel)
+	m.PremiumTier = types.Int64PointerValue(a.PremiumTier)
+	m.PremiumSubscriptionCount = types.Int64PointerValue(a.PremiumSubscriptionCount)
+	m.MaxPresences = types.Int64PointerValue(a.MaxPresences)
+	m.MaxMembers = types.Int64PointerValue(a.MaxMembers)
+	m.MaxVideoChannelUsers = types.Int64PointerValue(a.MaxVideoChannelUsers)
+	m.MaxStageVideoChannelUsers = types.Int64PointerValue(a.MaxStageVideoChannelUsers)
+	m.WidgetEnabled = types.BoolPointerValue(a.WidgetEnabled)
+	m.WidgetChannelID = types.StringPointerValue(a.WidgetChannelID)
+	m.HomeHeaderHash = types.StringPointerValue(a.HomeHeader)
+	m.PremiumProgressBarEnabledUserUpdatedAt = types.StringPointerValue(a.PremiumProgressBarEnabledUserUpdatedAt)
 	m.Features = features
 	m.VanityURLCode = types.StringPointerValue(a.VanityURLCode)
 	return nil

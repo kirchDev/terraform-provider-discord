@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
@@ -34,6 +33,9 @@ type stageChannelResource struct {
 }
 
 type stageChannelResourceModel struct {
+	Flags                 types.Int64  `tfsdk:"flags"`
+	RateLimitPerUser      types.Int64  `tfsdk:"rate_limit_per_user"`
+	NSFW                  types.Bool   `tfsdk:"nsfw"`
 	ServerID              types.String `tfsdk:"server_id"`
 	ID                    types.String `tfsdk:"id"`
 	Name                  types.String `tfsdk:"name"`
@@ -55,6 +57,9 @@ func (r *stageChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages a stage channel in a Discord guild.",
 		Attributes: map[string]schema.Attribute{
+			"flags":               channelFlagsAttribute(),
+			"rate_limit_per_user": slowmodeAttribute(),
+			"nsfw":                schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Whether the stage channel is age-restricted. Omit to keep the current setting."},
 			"server_id": schema.StringAttribute{
 				MarkdownDescription: "Snowflake ID of the guild.",
 				Required:            true,
@@ -80,10 +85,11 @@ func (r *stageChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 				PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 			},
 			"bitrate": schema.Int64Attribute{
-				MarkdownDescription: "Bitrate (in bits) of the stage channel.",
+				MarkdownDescription: "Bitrate in bits per second (8000–64000).",
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+				Validators:          []validator.Int64{int64Between(8000, 64000)},
 			},
 			"video_quality_mode": schema.Int64Attribute{
 				MarkdownDescription: "Camera video quality mode (`1` auto, `2` full 720p).",
@@ -93,13 +99,14 @@ func (r *stageChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 				Validators:          []validator.Int64{int64OneOf(1, 2)},
 			},
 			"user_limit": schema.Int64Attribute{
-				MarkdownDescription: "Maximum number of users allowed in the stage channel.",
+				MarkdownDescription: "Maximum number of users (0–10000). Use 0 for no limit.",
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+				Validators:          []validator.Int64{int64Between(0, 10000)},
 			},
 			"rtc_region": schema.StringAttribute{
-				MarkdownDescription: "Voice region id for the channel; null sets it to automatic.",
+				MarkdownDescription: "Voice region ID. Remove the setting or set it to an empty string to return to automatic selection.",
 				Optional:            true,
 			},
 			"sync_perms_with_category": schema.BoolAttribute{
@@ -114,7 +121,7 @@ func (r *stageChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 }
 
 func (r *stageChannelResource) ConfigValidators(context.Context) []resource.ConfigValidator {
-	return channelPermissionsConfigValidators()
+	return append(channelPermissionsConfigValidators(), guildChannelValidator{kind: channelTypeStage})
 }
 
 func (r *stageChannelResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -132,12 +139,12 @@ func (r *stageChannelResource) Configure(_ context.Context, req resource.Configu
 func (r *stageChannelResource) body(m *stageChannelResourceModel) map[string]any {
 	body := map[string]any{"name": m.Name.ValueString(), "type": channelTypeStage}
 	if v := m.Category; !v.IsNull() && !v.IsUnknown() {
-		body["parent_id"] = v.ValueString()
+		body["parent_id"] = nullableText(v)
 	}
 	if v := m.Position; !v.IsNull() && !v.IsUnknown() {
 		body["position"] = v.ValueInt64()
 	}
-	if v := m.Bitrate; !v.IsNull() && !v.IsUnknown() {
+	if v := m.Bitrate; known(v) && v.ValueInt64() != 0 {
 		body["bitrate"] = v.ValueInt64()
 	}
 	// Never send 0: Discord rejects it (valid: 1 auto, 2 full) and a channel that
@@ -150,7 +157,13 @@ func (r *stageChannelResource) body(m *stageChannelResourceModel) map[string]any
 		body["user_limit"] = v.ValueInt64()
 	}
 	if v := m.RTCRegion; !v.IsNull() && !v.IsUnknown() {
-		body["rtc_region"] = v.ValueString()
+		body["rtc_region"] = nullableText(v)
+	}
+	if known(m.RateLimitPerUser) {
+		body["rate_limit_per_user"] = m.RateLimitPerUser.ValueInt64()
+	}
+	if known(m.NSFW) {
+		body["nsfw"] = m.NSFW.ValueBool()
 	}
 	return body
 }
@@ -163,12 +176,16 @@ func (r *stageChannelResource) Create(ctx context.Context, req resource.CreateRe
 	}
 
 	body := r.body(&plan)
-	if setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
+	setChannelFlags(ctx, r.client, "", req.Config, body, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
 		return
 	}
 	var created channelAttributes
 	if err := r.client.Write(ctx, "POST", guildChannelsPath(plan.ServerID.ValueString()), body, &created); err != nil {
 		resp.Diagnostics.AddError("Unable to create Discord stage channel", err.Error())
+		return
+	}
+	if !rememberChannel(ctx, resp, created, plan.ServerID, channelTypeStage) {
 		return
 	}
 	plan.ID = types.StringValue(created.ID)
@@ -212,7 +229,8 @@ func (r *stageChannelResource) Update(ctx context.Context, req resource.UpdateRe
 	}
 
 	body := r.body(&plan)
-	if setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
+	prepareChannelUpdate(ctx, r.client, req, plan.ID.ValueString(), body, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
 		return
 	}
 	if err := r.client.Write(ctx, "PATCH", channelPath(plan.ID.ValueString()), body, nil); err != nil {
@@ -246,7 +264,7 @@ func (r *stageChannelResource) Delete(ctx context.Context, req resource.DeleteRe
 
 // ImportState accepts the channel id; server_id is recovered from the channel.
 func (r *stageChannelResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+	importGuildChannel(ctx, req, resp)
 }
 
 func (r *stageChannelResource) readInto(ctx context.Context, m *stageChannelResourceModel) error {
@@ -254,15 +272,19 @@ func (r *stageChannelResource) readInto(ctx context.Context, m *stageChannelReso
 	if err != nil {
 		return err
 	}
-	if a.GuildID != nil {
-		m.ServerID = types.StringValue(*a.GuildID)
+	if err := verifyGuildChannel(a, m.ID.ValueString(), m.ServerID.ValueString(), channelTypeStage); err != nil {
+		return err
 	}
+	m.ServerID = types.StringValue(*a.GuildID)
+	m.Flags = types.Int64Value(a.Flags)
+	m.RateLimitPerUser = types.Int64Value(a.RateLimitPerUser)
+	m.NSFW = types.BoolValue(a.NSFW)
 	m.Name = types.StringPointerValue(a.Name)
-	m.Category = types.StringPointerValue(a.ParentID)
+	m.Category = keepClearedText(m.Category, a.ParentID)
 	m.Position = types.Int64Value(a.Position)
 	m.Bitrate = types.Int64Value(a.Bitrate)
 	m.VideoQualityMode = types.Int64Value(a.VideoQualityMode)
 	m.UserLimit = types.Int64Value(a.UserLimit)
-	m.RTCRegion = types.StringPointerValue(a.RTCRegion)
+	m.RTCRegion = keepClearedText(m.RTCRegion, a.RTCRegion)
 	return applyLivePermissions(&m.Permissions, a.PermissionOverwrites)
 }

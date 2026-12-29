@@ -3,26 +3,37 @@
 page_title: "discord_invite Data Source - discord"
 subcategory: ""
 description: |-
-  Fetches a single Discord invite by its code.
+  Fetches a Discord invite by code. Resolving a code usually omits usage metadata. Enable with_metadata for a guild channel invite or check metadata_available before using uses, max_age, max_uses or temporary. These attributes retain their historical defaults when absent.
 ---
 
 # discord_invite (Data Source)
 
-Fetches a single Discord invite by its code.
+Fetches a Discord invite by code. Resolving a code usually omits usage metadata. Enable `with_metadata` for a guild channel invite or check `metadata_available` before using `uses`, `max_age`, `max_uses` or `temporary`. These attributes retain their historical defaults when absent.
 
 ## Example Usage
 
 ```terraform
 data "discord_invite" "main" {
-  code = "abcdef"
+  code          = "abcdef"
+  with_metadata = true # Requires Manage Channels or Manage Guild.
 }
 
 output "invite_uses" {
-  value = data.discord_invite.main.uses
+  value = data.discord_invite.main.metadata_available ? data.discord_invite.main.uses : null
 }
 
 output "invite_role_ids" {
   value = data.discord_invite.main.role_ids
+}
+
+# Include the scheduled event in the invite lookup.
+data "discord_invite" "event" {
+  code                     = "abcdef"
+  guild_scheduled_event_id = "567890123456789012"
+}
+
+output "event_name" {
+  value = data.discord_invite.event.guild_scheduled_event_name
 }
 ```
 
@@ -33,13 +44,31 @@ output "invite_role_ids" {
 
 - `code` (String) Invite code.
 
+### Optional
+
+- `guild_scheduled_event_id` (String) Snowflake ID of the guild scheduled event to include when resolving the invite.
+- `with_counts` (Boolean) Request approximate member and presence counts. Defaults to true.
+- `with_metadata` (Boolean) Also retrieve usage metadata from the channel's invite list (**Manage Channels**) or, if forbidden, the guild list (**Manage Guild**). Defaults to false.
+
 ### Read-Only
 
-- `channel_id` (String) Snowflake ID of the channel the invite points to.
-- `guild_id` (String) Snowflake ID of the guild the invite belongs to.
-- `max_age` (Number) Duration in seconds after which the invite expires (0 never expires).
-- `max_uses` (Number) Maximum number of uses (0 is unlimited).
-- `role_ids` (Set of String) Snowflake IDs of the roles granted to a user who joins through the invite (empty when it grants none).
-- `temporary` (Boolean) Whether the invite grants temporary membership.
+- `approximate_member_count` (Number) Approximate member count, if returned.
+- `approximate_presence_count` (Number) Approximate online member count, if returned.
+- `channel_id` (String) Snowflake ID of the channel the invite points to, if present.
+- `created_at` (String) ISO 8601 creation timestamp, or null when metadata is unavailable.
+- `expires_at` (String) ISO 8601 expiration timestamp, or null if absent or permanent.
+- `flags` (Number) Guild invite flags. Bit 0 marks a guest invite for a voice channel.
+- `guild_id` (String) Snowflake ID of the guild the invite belongs to, if present.
+- `guild_scheduled_event_name` (String) Name of the requested guild scheduled event if Discord includes it.
+- `inviter_id` (String) Snowflake ID of the user who created the invite.
+- `max_age` (Number) Lifetime in seconds. 0 means permanent or missing metadata.
+- `max_uses` (Number) Maximum uses. 0 means unlimited or missing metadata.
+- `metadata_available` (Boolean) Whether Discord returned usage, limits and temporary membership metadata.
+- `role_ids` (Set of String) Snowflake IDs of roles granted on join. Empty when Discord returns no roles.
+- `target_application_id` (String) Snowflake ID of the embedded application to open.
+- `target_type` (Number) Invite target, if present. 1 is a stream, 2 is an embedded application and 3 is a role subscription purchase.
+- `target_user_id` (String) Snowflake ID of the user streaming in the voice channel.
+- `temporary` (Boolean) Whether membership is temporary. Defaults to false when metadata is missing.
+- `type` (Number) Invite type (0 guild, 1 group DM, 2 friend).
 - `url` (String) Full invite URL.
-- `uses` (Number) Number of times the invite has been used.
+- `uses` (Number) Usage count. Defaults to 0 when metadata is missing.

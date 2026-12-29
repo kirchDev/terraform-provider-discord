@@ -33,37 +33,35 @@ type rolesDataSource struct {
 
 // roleListModel is one entry of the roles list in tfsdk form.
 type roleListModel struct {
-	ID          types.String `tfsdk:"id"`
-	Name        types.String `tfsdk:"name"`
-	Permissions types.String `tfsdk:"permissions"`
-	Color       types.Int64  `tfsdk:"color"`
-	Position    types.Int64  `tfsdk:"position"`
-	Hoist       types.Bool   `tfsdk:"hoist"`
-	Mentionable types.Bool   `tfsdk:"mentionable"`
-	Managed     types.Bool   `tfsdk:"managed"`
+	ID           types.String `tfsdk:"id"`
+	Name         types.String `tfsdk:"name"`
+	Permissions  types.String `tfsdk:"permissions"`
+	Color        types.Int64  `tfsdk:"color"`
+	Colors       types.Object `tfsdk:"colors"`
+	Tags         types.Object `tfsdk:"tags"`
+	Flags        types.Int64  `tfsdk:"flags"`
+	UnicodeEmoji types.String `tfsdk:"unicode_emoji"`
+	IconHash     types.String `tfsdk:"icon_hash"`
+	Position     types.Int64  `tfsdk:"position"`
+	Hoist        types.Bool   `tfsdk:"hoist"`
+	Mentionable  types.Bool   `tfsdk:"mentionable"`
+	Managed      types.Bool   `tfsdk:"managed"`
 }
 
 var roleListAttrTypes = map[string]attr.Type{
-	"id":          types.StringType,
-	"name":        types.StringType,
-	"permissions": types.StringType,
-	"color":       types.Int64Type,
-	"position":    types.Int64Type,
-	"hoist":       types.BoolType,
-	"mentionable": types.BoolType,
-	"managed":     types.BoolType,
-}
-
-// roleListWire is one role element as returned by the API.
-type roleListWire struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Permissions string `json:"permissions"`
-	Color       int64  `json:"color"`
-	Position    int64  `json:"position"`
-	Hoist       bool   `json:"hoist"`
-	Mentionable bool   `json:"mentionable"`
-	Managed     bool   `json:"managed"`
+	"id":            types.StringType,
+	"name":          types.StringType,
+	"permissions":   types.StringType,
+	"color":         types.Int64Type,
+	"colors":        roleColorsType,
+	"tags":          roleTagsType,
+	"flags":         types.Int64Type,
+	"unicode_emoji": types.StringType,
+	"icon_hash":     types.StringType,
+	"position":      types.Int64Type,
+	"hoist":         types.BoolType,
+	"mentionable":   types.BoolType,
+	"managed":       types.BoolType,
 }
 
 type rolesDataSourceModel struct {
@@ -85,14 +83,19 @@ func (d *rolesDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, 
 				Computed:            true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
-						"id":          schema.StringAttribute{MarkdownDescription: "Snowflake ID of the role.", Computed: true},
-						"name":        schema.StringAttribute{MarkdownDescription: "Role name.", Computed: true},
-						"permissions": schema.StringAttribute{MarkdownDescription: "Permission bit set as a string.", Computed: true},
-						"color":       schema.Int64Attribute{MarkdownDescription: "Integer representation of the role color.", Computed: true},
-						"position":    schema.Int64Attribute{MarkdownDescription: "Sorting position of the role.", Computed: true},
-						"hoist":       schema.BoolAttribute{MarkdownDescription: "Whether the role is displayed separately in the member list.", Computed: true},
-						"mentionable": schema.BoolAttribute{MarkdownDescription: "Whether the role can be mentioned.", Computed: true},
-						"managed":     schema.BoolAttribute{MarkdownDescription: "Whether the role is managed by an integration.", Computed: true},
+						"id":            schema.StringAttribute{MarkdownDescription: "Snowflake ID of the role.", Computed: true},
+						"name":          schema.StringAttribute{MarkdownDescription: "Role name.", Computed: true},
+						"permissions":   schema.StringAttribute{MarkdownDescription: "Permission bit set as a string.", Computed: true},
+						"color":         schema.Int64Attribute{MarkdownDescription: "Legacy primary RGB color. Prefer `colors.primary_color`.", Computed: true, DeprecationMessage: "Use colors.primary_color instead."},
+						"colors":        roleDataColorsAttribute(),
+						"tags":          roleDataTagsAttribute(),
+						"flags":         schema.Int64Attribute{MarkdownDescription: "Role flags.", Computed: true},
+						"unicode_emoji": schema.StringAttribute{MarkdownDescription: "Standard emoji displayed as the role icon.", Computed: true},
+						"icon_hash":     schema.StringAttribute{MarkdownDescription: "Role icon hash.", Computed: true},
+						"position":      schema.Int64Attribute{MarkdownDescription: "Sorting position of the role.", Computed: true},
+						"hoist":         schema.BoolAttribute{MarkdownDescription: "Whether the role is displayed separately in the member list.", Computed: true},
+						"mentionable":   schema.BoolAttribute{MarkdownDescription: "Whether the role can be mentioned.", Computed: true},
+						"managed":       schema.BoolAttribute{MarkdownDescription: "Whether the role is managed by an integration.", Computed: true},
 					},
 				},
 			},
@@ -127,20 +130,25 @@ func (d *rolesDataSource) Read(ctx context.Context, req datasource.ReadRequest, 
 
 	models := make([]roleListModel, 0, len(raw))
 	for _, elem := range raw {
-		var w roleListWire
+		var w roleAttributes
 		if err := json.Unmarshal(elem, &w); err != nil {
 			resp.Diagnostics.AddError("Unable to decode Discord role", err.Error())
 			return
 		}
 		models = append(models, roleListModel{
-			ID:          types.StringValue(w.ID),
-			Name:        types.StringValue(w.Name),
-			Permissions: types.StringValue(w.Permissions),
-			Color:       types.Int64Value(w.Color),
-			Position:    types.Int64Value(w.Position),
-			Hoist:       types.BoolValue(w.Hoist),
-			Mentionable: types.BoolValue(w.Mentionable),
-			Managed:     types.BoolValue(w.Managed),
+			ID:           types.StringValue(w.ID),
+			Name:         types.StringValue(w.Name),
+			Permissions:  types.StringValue(w.Permissions),
+			Color:        types.Int64Value(w.colors().Primary),
+			Colors:       w.colors().value(),
+			Tags:         w.Tags.value(),
+			Flags:        types.Int64Value(w.Flags),
+			UnicodeEmoji: types.StringPointerValue(w.UnicodeEmoji),
+			IconHash:     types.StringPointerValue(w.Icon),
+			Position:     types.Int64Value(w.Position),
+			Hoist:        types.BoolValue(w.Hoist),
+			Mentionable:  types.BoolValue(w.Mentionable),
+			Managed:      types.BoolValue(w.Managed),
 		})
 	}
 

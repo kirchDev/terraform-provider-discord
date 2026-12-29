@@ -2,68 +2,46 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/kirchDev/terraform-provider-discord/internal/client"
 )
 
-// --- A post (thread + starting message) in a forum or media channel. This is
-// the one resource that manages message *content* — by design, for a fixed,
-// declarative post (e.g. a pinned info/guidelines post), not a chat stream. The
-// forum post's starting message shares the thread's id. ---
+const forumThreadFlagPinned = 1 << 1
 
-const forumThreadFlagPinned = 1 << 1 // PINNED thread flag
+var errMissingForumStarter = errors.New("the starting message is missing (Discord 404, code 10008). The existing thread cannot be edited or imported without its starting message")
 
 var (
-	_ resource.Resource                = (*forumPostResource)(nil)
-	_ resource.ResourceWithConfigure   = (*forumPostResource)(nil)
-	_ resource.ResourceWithImportState = (*forumPostResource)(nil)
+	_ resource.ResourceWithConfigure      = (*forumPostResource)(nil)
+	_ resource.ResourceWithImportState    = (*forumPostResource)(nil)
+	_ resource.ResourceWithValidateConfig = (*forumPostResource)(nil)
+	_ resource.ResourceWithModifyPlan     = (*forumPostResource)(nil)
 )
 
-// NewForumPostResource returns a new discord_forum_post resource.
-func NewForumPostResource() resource.Resource {
-	return &forumPostResource{}
-}
+func NewForumPostResource() resource.Resource { return &forumPostResource{} }
 
-type forumPostResource struct {
-	client *client.Client
-}
-
-type forumThreadWire struct {
-	ID               string   `json:"id"`
-	ParentID         *string  `json:"parent_id"`
-	Name             *string  `json:"name"`
-	RateLimitPerUser int64    `json:"rate_limit_per_user"`
-	Flags            int64    `json:"flags"`
-	AppliedTags      []string `json:"applied_tags"`
-	ThreadMetadata   *struct {
-		Archived            bool  `json:"archived"`
-		Locked              bool  `json:"locked"`
-		AutoArchiveDuration int64 `json:"auto_archive_duration"`
-	} `json:"thread_metadata"`
-}
+type forumPostResource struct{ resourceClient }
 
 type forumPostResourceModel struct {
 	ChannelID           types.String `tfsdk:"channel_id"`
 	ID                  types.String `tfsdk:"id"`
 	Name                types.String `tfsdk:"name"`
-	Content             types.String `tfsdk:"content"`
 	Tags                types.Set    `tfsdk:"tags"`
 	AutoArchiveDuration types.Int64  `tfsdk:"auto_archive_duration"`
 	RateLimitPerUser    types.Int64  `tfsdk:"rate_limit_per_user"`
 	Pinned              types.Bool   `tfsdk:"pinned"`
 	Archived            types.Bool   `tfsdk:"archived"`
 	Locked              types.Bool   `tfsdk:"locked"`
+	Flags               types.Int64  `tfsdk:"flags"`
+	messageFields
 }
 
 func (r *forumPostResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -71,100 +49,103 @@ func (r *forumPostResource) Metadata(_ context.Context, req resource.MetadataReq
 }
 
 func (r *forumPostResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages a post (a thread with a starting message) in a forum or media channel — for a " +
-			"fixed, declarative post such as a pinned info or guidelines thread. This is the only resource that manages " +
-			"message content; the bot needs `Read Message History` to refresh the content.",
-		Attributes: map[string]schema.Attribute{
-			"channel_id": schema.StringAttribute{
-				MarkdownDescription: "Snowflake ID of the forum or media channel.",
-				Required:            true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
-			},
-			"id": schema.StringAttribute{
-				MarkdownDescription: "Snowflake ID of the post (its thread, and starting message).",
-				Computed:            true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
-			},
-			"name":    schema.StringAttribute{MarkdownDescription: "Post title (the thread name).", Required: true},
-			"content": schema.StringAttribute{MarkdownDescription: "Body of the starting message.", Required: true},
-			"tags": schema.SetAttribute{
-				MarkdownDescription: "Snowflake IDs of the forum tags applied to the post.",
-				ElementType:         types.StringType,
-				Optional:            true,
-				Computed:            true,
-			},
-			"auto_archive_duration": schema.Int64Attribute{
-				MarkdownDescription: "Minutes of inactivity before the post is archived (60, 1440, 4320 or 10080).",
-				Optional:            true,
-				Computed:            true,
-				PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
-				Validators:          []validator.Int64{int64OneOf(60, 1440, 4320, 10080)},
-			},
-			"rate_limit_per_user": schema.Int64Attribute{
-				MarkdownDescription: "Slowmode in seconds within the post.",
-				Optional:            true,
-				Computed:            true,
-				PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
-			},
-			"pinned":   schema.BoolAttribute{MarkdownDescription: "Whether the post is pinned in the forum.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
-			"archived": schema.BoolAttribute{MarkdownDescription: "Whether the post is archived.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
-			"locked":   schema.BoolAttribute{MarkdownDescription: "Whether the post is locked.", Optional: true, Computed: true, Default: booldefault.StaticBool(false)},
-		},
-	}
+	attrs := messageContentSchema()
+	attrs["channel_id"] = resourceID("forum or media channel")
+	attrs["id"] = assignedID("post thread and its starting message")
+	attrs["name"] = schema.StringAttribute{Required: true, MarkdownDescription: "Post title, 1–100 characters."}
+	attrs["tags"] = schema.SetAttribute{Optional: true, Computed: true, ElementType: types.StringType, MarkdownDescription: "Up to five forum tag IDs. Set an empty set to remove the tags."}
+	attrs["auto_archive_duration"] = schema.Int64Attribute{Optional: true, Computed: true, Validators: []validator.Int64{int64OneOf(60, 1440, 4320, 10080)}, MarkdownDescription: "Minutes before archiving an inactive post (60, 1440, 4320 or 10080)."}
+	attrs["rate_limit_per_user"] = schema.Int64Attribute{Optional: true, Computed: true, Validators: []validator.Int64{int64Between(0, 21600)}, MarkdownDescription: "Slowmode within the post, 0 to 21600 seconds."}
+	attrs["pinned"] = schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Pin the post in its parent channel."}
+	attrs["archived"] = schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Archive the post. Set explicitly to false to reopen it. Omit to respect automatic archiving."}
+	attrs["locked"] = schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Restrict reopening to moderators."}
+	attrs["flags"] = schema.Int64Attribute{Computed: true, MarkdownDescription: "Thread flags, separate from the starting message's flags."}
+	resp.Schema = schema.Schema{Attributes: attrs, MarkdownDescription: "Manages a [forum or media post](https://docs.discord.com/developers/resources/channel#start-thread-in-forum-or-media-channel) and its starting message. Import by thread ID. The bot must be the author and needs Read Message History. Mentions default to disabled. Message content and upload data are stored in state. Destroy deletes the entire thread, including replies. If Discord confirms the starter was deleted, refresh keeps the last known state with a warning. A verified bot-owned thread can still be destroyed. Updates and new imports require a readable starter. To keep a verified thread, replace its configuration with a `removed` block and set `destroy = false`. If the bot cannot verify ownership, refresh can block even this plan. Restore access with the original bot. To leave the thread intact while refresh is blocked, first remove its configuration and back up state. Check the exact address with `state rm -dry-run`, then use `state rm` only to detach that address. Leaving the resource configured can trigger a new post on the next apply. Inspect the remaining thread in Discord before creating a replacement."}
 }
 
-func (r *forumPostResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
-	}
-	c, ok := req.ProviderData.(*client.Client)
-	if !ok {
-		resp.Diagnostics.AddError("Unexpected Resource Configure Type", fmt.Sprintf("Expected *client.Client, got: %T.", req.ProviderData))
-		return
-	}
-	r.client = c
-}
-
-func (r *forumPostResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan forumPostResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+func (r *forumPostResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var conf forumPostResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &conf)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	conf.validate(ctx, &resp.Diagnostics)
+	checkStringLength(&resp.Diagnostics, path.Root("name"), conf.Name, 1, 100)
+	if len(conf.Tags.Elements()) > 5 {
+		resp.Diagnostics.AddAttributeError(path.Root("tags"), "Too many forum tags", "Discord allows at most five applied tags per post.")
+	}
+	for _, val := range conf.Tags.Elements() {
+		if known(val) && !validSnowflake(val.(types.String).ValueString()) {
+			resp.Diagnostics.AddAttributeError(path.Root("tags"), "Invalid forum tag", "Use non-zero decimal tag IDs.")
+			break
+		}
+	}
+}
 
-	body := map[string]any{
-		"name":    plan.Name.ValueString(),
-		"message": map[string]any{"content": plan.Content.ValueString()},
+func (r *forumPostResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
 	}
-	if v := plan.AutoArchiveDuration; !v.IsNull() && !v.IsUnknown() {
-		body["auto_archive_duration"] = v.ValueInt64()
+	var conf forumPostResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &conf)...)
+	if !resp.Diagnostics.HasError() {
+		conf.plan(ctx, req, resp, false)
 	}
-	if v := plan.RateLimitPerUser; !v.IsNull() && !v.IsUnknown() {
-		body["rate_limit_per_user"] = v.ValueInt64()
+}
+
+func (r *forumPostResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var plan, config forumPostResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
 	}
-	if tags, ok, err := strSet(ctx, plan.Tags); err != nil {
+	message, files, err := config.payload(ctx, nil, nil)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid forum message", err.Error())
+		return
+	}
+	body := map[string]any{"name": plan.Name.ValueString(), "message": message}
+	if known(config.AutoArchiveDuration) {
+		body["auto_archive_duration"] = config.AutoArchiveDuration.ValueInt64()
+	}
+	if known(config.RateLimitPerUser) {
+		body["rate_limit_per_user"] = config.RateLimitPerUser.ValueInt64()
+	}
+	if ids, ok, err := strSet(ctx, config.Tags); err != nil {
 		resp.Diagnostics.AddError("Invalid tags", err.Error())
 		return
 	} else if ok {
-		body["applied_tags"] = tags
+		body["applied_tags"] = ids
 	}
-
-	var created forumThreadWire
-	if err := r.client.Write(ctx, "POST", channelPath(plan.ChannelID.ValueString())+"/threads", body, &created); err != nil {
+	var created channelDetails
+	if err := sendMessage(ctx, r.client, "POST", channelPath(plan.ChannelID.ValueString())+"/threads", body, files, &created); err != nil {
 		resp.Diagnostics.AddError("Unable to create Discord forum post", err.Error())
 		return
 	}
+	if !validSnowflake(created.ID) || created.Type != channelTypePublicThread || created.ParentID == nil || *created.ParentID != plan.ChannelID.ValueString() {
+		resp.Diagnostics.AddError("Unexpected Discord post identity", fmt.Sprintf("The create response did not identify a post in this channel. Inspect channel %s and returned ID %q before retrying.", plan.ChannelID.ValueString(), created.ID))
+		return
+	}
 	plan.ID = types.StringValue(created.ID)
-
-	// Pin / archive / lock are not settable on create — apply them via a thread edit.
-	if plan.Pinned.ValueBool() || plan.Archived.ValueBool() || plan.Locked.ValueBool() {
-		if err := r.editThread(ctx, &plan); err != nil {
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("channel_id"), plan.ChannelID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), plan.ID)...)
+	settings := map[string]any{}
+	if config.Pinned.ValueBool() {
+		settings["flags"] = created.Flags | forumThreadFlagPinned
+	}
+	if config.Archived.ValueBool() {
+		settings["archived"] = true
+	}
+	if config.Locked.ValueBool() {
+		settings["locked"] = true
+	}
+	if len(settings) > 0 {
+		if err := r.client.Write(ctx, "PATCH", channelPath(created.ID), settings, nil); err != nil {
 			resp.Diagnostics.AddError("Unable to set forum post flags", err.Error())
 			return
 		}
 	}
-
 	if err := r.readInto(ctx, &plan); err != nil {
 		resp.Diagnostics.AddError("Unable to read forum post after create", err.Error())
 		return
@@ -179,6 +160,12 @@ func (r *forumPostResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 	if err := r.readInto(ctx, &state); err != nil {
+		if errors.Is(err, errMissingForumStarter) {
+			resp.State = req.State
+			resp.Diagnostics.AddWarning("Discord forum post is missing its starting message",
+				fmt.Sprintf("Thread %s still exists. Keeping its last known state without recreating the post. Updates cannot restore the starting message. Destroy deletes the entire thread and all replies.", state.ID.ValueString()))
+			return
+		}
 		if notFound(err) {
 			resp.State.RemoveResource(ctx)
 			return
@@ -189,23 +176,55 @@ func (r *forumPostResource) Read(ctx context.Context, req resource.ReadRequest, 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
+func (m forumPostResourceModel) threadSettings(ctx context.Context, live channelDetails) (map[string]any, error) {
+	settings := map[string]any{}
+	if m.Name.ValueString() != derefStr(live.Name) {
+		settings["name"] = m.Name.ValueString()
+	}
+	if known(m.AutoArchiveDuration) && m.AutoArchiveDuration.ValueInt64() != live.ThreadMetadata.AutoArchiveDuration {
+		settings["auto_archive_duration"] = m.AutoArchiveDuration.ValueInt64()
+	}
+	if known(m.RateLimitPerUser) && m.RateLimitPerUser.ValueInt64() != live.RateLimitPerUser {
+		settings["rate_limit_per_user"] = m.RateLimitPerUser.ValueInt64()
+	}
+	if known(m.Locked) && m.Locked.ValueBool() != live.ThreadMetadata.Locked {
+		settings["locked"] = m.Locked.ValueBool()
+	}
+	if known(m.Archived) && m.Archived.ValueBool() != live.ThreadMetadata.Archived {
+		settings["archived"] = m.Archived.ValueBool()
+	}
+	if known(m.Pinned) && m.Pinned.ValueBool() != (live.Flags&forumThreadFlagPinned != 0) {
+		flags := live.Flags &^ forumThreadFlagPinned
+		if m.Pinned.ValueBool() {
+			flags |= forumThreadFlagPinned
+		}
+		settings["flags"] = flags
+	}
+	if known(m.Tags) && !m.Tags.Equal(stringSetValue(live.AppliedTags)) {
+		ids := []string{}
+		if d := m.Tags.ElementsAs(ctx, &ids, false); d.HasError() {
+			return nil, fmt.Errorf("reading post tags: %v", d.Errors())
+		}
+		settings["applied_tags"] = ids
+	}
+	return settings, nil
+}
+
 func (r *forumPostResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan forumPostResourceModel
+	var plan, prior, config forumPostResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.editThread(ctx, &plan); err != nil {
+	thread, message, err := r.fetch(ctx, &prior)
+	if err == nil {
+		err = r.edit(ctx, config, prior, thread, message)
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Unable to update Discord forum post", err.Error())
 		return
-	}
-	// Content lives on the starting message (shares the thread id).
-	if v := plan.Content; !v.IsNull() && !v.IsUnknown() {
-		msgPath := channelPath(plan.ID.ValueString()) + "/messages/" + plan.ID.ValueString()
-		if err := r.client.Write(ctx, "PATCH", msgPath, map[string]any{"content": v.ValueString()}, nil); err != nil {
-			resp.Diagnostics.AddError("Unable to update forum post content", err.Error())
-			return
-		}
 	}
 	if err := r.readInto(ctx, &plan); err != nil {
 		resp.Diagnostics.AddError("Unable to read forum post after update", err.Error())
@@ -214,10 +233,50 @@ func (r *forumPostResource) Update(ctx context.Context, req resource.UpdateReque
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
+func (r *forumPostResource) edit(ctx context.Context, config, prior forumPostResourceModel, thread channelDetails, message messageWire) error {
+	settings, err := config.threadSettings(ctx, thread)
+	if err != nil {
+		return err
+	}
+	body, files, err := config.payload(ctx, &prior.messageFields, &message)
+	if err != nil {
+		return err
+	}
+	if len(settings) == 0 && len(body) == 0 {
+		return nil
+	}
+	// Reopen only when requested. Archive after the content edit so an update
+	// cannot silently reactivate the post or leave the message uneditable.
+	if thread.ThreadMetadata.Archived {
+		if settings["archived"] != false {
+			return fmt.Errorf("post is archived. Set archived = false to reopen it before editing")
+		}
+		if err := r.client.Write(ctx, "PATCH", channelPath(thread.ID), map[string]any{"archived": false}, nil); err != nil {
+			return err
+		}
+		delete(settings, "archived")
+	}
+	if len(body) > 0 {
+		if err := sendMessage(ctx, r.client, "PATCH", messageRoute(thread.ID, thread.ID), body, files, nil); err != nil {
+			return err
+		}
+	}
+	if len(settings) > 0 {
+		return r.client.Write(ctx, "PATCH", channelPath(thread.ID), settings, nil)
+	}
+	return nil
+}
+
 func (r *forumPostResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state forumPostResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if _, _, err := r.fetch(ctx, &state); err != nil && !errors.Is(err, errMissingForumStarter) {
+		if !notFound(err) {
+			resp.Diagnostics.AddError("Unable to verify Discord forum post", err.Error())
+		}
 		return
 	}
 	if err := r.client.Delete(ctx, channelPath(state.ID.ValueString())); err != nil && !notFound(err) {
@@ -225,65 +284,95 @@ func (r *forumPostResource) Delete(ctx context.Context, req resource.DeleteReque
 	}
 }
 
-// ImportState accepts the post (thread) id; channel_id is recovered from the read.
 func (r *forumPostResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !validSnowflake(req.ID) {
+		resp.Diagnostics.AddError("Invalid post ID", "Use the numeric thread ID of the forum or media post.")
+		return
+	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 }
 
-// editThread PATCHes the post's thread-level properties (name, tags, archive,
-// lock, slowmode and the pinned flag).
-func (r *forumPostResource) editThread(ctx context.Context, m *forumPostResourceModel) error {
-	body := map[string]any{
-		"name":     m.Name.ValueString(),
-		"archived": m.Archived.ValueBool(),
-		"locked":   m.Locked.ValueBool(),
+func (r *forumPostResource) fetch(ctx context.Context, m *forumPostResourceModel) (channelDetails, messageWire, error) {
+	var thread channelDetails
+	var msg messageWire
+	id := m.ID.ValueString()
+	if !validSnowflake(id) {
+		return thread, msg, fmt.Errorf("invalid forum post ID")
 	}
-	if v := m.AutoArchiveDuration; !v.IsNull() && !v.IsUnknown() {
-		body["auto_archive_duration"] = v.ValueInt64()
+	if err := r.client.Get(ctx, channelPath(id), &thread); err != nil {
+		return thread, msg, err
 	}
-	if v := m.RateLimitPerUser; !v.IsNull() && !v.IsUnknown() {
-		body["rate_limit_per_user"] = v.ValueInt64()
+	if thread.ID != id || thread.ParentID == nil || !validSnowflake(*thread.ParentID) || thread.Type != channelTypePublicThread || thread.ThreadMetadata == nil || known(m.ChannelID) && m.ChannelID.ValueString() != *thread.ParentID {
+		return thread, msg, fmt.Errorf("channel %s is not the expected forum or media post", id)
 	}
-	if tags, ok, err := strSet(ctx, m.Tags); err != nil {
+	importing := !known(m.ChannelID)
+	if importing {
+		if err := r.verifyParent(ctx, *thread.ParentID); err != nil {
+			return thread, msg, err
+		}
+	}
+	msg, err := ownMessage(ctx, r.client, id, id)
+	if err == nil {
+		return thread, msg, nil
+	}
+
+	// Only the thread GET can establish that the resource itself is gone.
+	// An unknown starter is recoverable only for an already managed post.
+	var api *client.APIError
+	if !importing && errors.As(err, &api) && api.StatusCode == http.StatusNotFound && api.Code == 10008 &&
+		api.Method == http.MethodGet && api.Path == messageRoute(id, id) {
+		return thread, msg, r.verifyMissingStarter(ctx, m, thread)
+	}
+	return thread, msg, fmt.Errorf("cannot verify the starting message of existing thread %s: %v", id, err)
+}
+
+func (r *forumPostResource) verifyParent(ctx context.Context, id string) error {
+	parent, err := readChannel(ctx, r.client, id)
+	if err != nil {
+		return fmt.Errorf("unable to verify the post's parent channel: %v", err)
+	}
+	if parent.ID != id || parent.Type != channelTypeForum && parent.Type != channelTypeMedia {
+		return fmt.Errorf("the post's parent must be a forum or media channel")
+	}
+	return nil
+}
+
+// Without a starter, verify the thread creator against the authenticated user
+// again on each refresh and delete. Never propagate an auxiliary 404 as a
+// missing thread. Older states do not have an author_id.
+func (r *forumPostResource) verifyMissingStarter(ctx context.Context, m *forumPostResourceModel, thread channelDetails) error {
+	owner := derefStr(thread.OwnerID)
+	if !validSnowflake(owner) || known(m.AuthorID) && owner != m.AuthorID.ValueString() {
+		return fmt.Errorf("cannot verify the creator of thread %s without its starting message", thread.ID)
+	}
+	var bot struct {
+		ID string `json:"id"`
+	}
+	if err := r.client.Get(ctx, "/users/@me", &bot); err != nil {
+		return fmt.Errorf("unable to identify the current bot: %v", err)
+	}
+	if owner != bot.ID {
+		return fmt.Errorf("thread %s was not created by the configured bot", thread.ID)
+	}
+	if err := r.verifyParent(ctx, m.ChannelID.ValueString()); err != nil {
 		return err
-	} else if ok {
-		body["applied_tags"] = tags
 	}
-	if m.Pinned.ValueBool() {
-		body["flags"] = forumThreadFlagPinned
-	} else {
-		body["flags"] = 0
-	}
-	return r.client.Write(ctx, "PATCH", channelPath(m.ID.ValueString()), body, nil)
+	return errMissingForumStarter
 }
 
 func (r *forumPostResource) readInto(ctx context.Context, m *forumPostResourceModel) error {
-	var a forumThreadWire
-	if err := r.client.Get(ctx, channelPath(m.ID.ValueString()), &a); err != nil {
+	a, message, err := r.fetch(ctx, m)
+	if err != nil {
 		return err
 	}
 	m.ChannelID = types.StringPointerValue(a.ParentID)
 	m.Name = types.StringPointerValue(a.Name)
 	m.RateLimitPerUser = types.Int64Value(a.RateLimitPerUser)
+	m.Flags = types.Int64Value(a.Flags)
 	m.Pinned = types.BoolValue(a.Flags&forumThreadFlagPinned != 0)
-	if a.ThreadMetadata != nil {
-		m.Archived = types.BoolValue(a.ThreadMetadata.Archived)
-		m.Locked = types.BoolValue(a.ThreadMetadata.Locked)
-		m.AutoArchiveDuration = types.Int64Value(a.ThreadMetadata.AutoArchiveDuration)
-	}
-	tags, hasErr := setOfStrings(ctx, a.AppliedTags)
-	if hasErr {
-		return fmt.Errorf("building tags state")
-	}
-	m.Tags = tags
-
-	// Content lives on the starting message (id == thread id).
-	var msg struct {
-		Content string `json:"content"`
-	}
-	if err := r.client.Get(ctx, channelPath(m.ID.ValueString())+"/messages/"+m.ID.ValueString(), &msg); err != nil {
-		return err
-	}
-	m.Content = types.StringValue(msg.Content)
-	return nil
+	m.Archived = types.BoolValue(a.ThreadMetadata.Archived)
+	m.Locked = types.BoolValue(a.ThreadMetadata.Locked)
+	m.AutoArchiveDuration = types.Int64Value(a.ThreadMetadata.AutoArchiveDuration)
+	m.Tags = stringSetValue(a.AppliedTags)
+	return m.refresh(ctx, message)
 }

@@ -28,25 +28,29 @@ type permissionOverwrite struct {
 }
 
 // channelAttributes mirrors the common fields of a Discord channel object across
-// the guild channel kinds. Kind-specific nested fields (forum tags, default
-// reaction) live on the forum resource's own struct.
+// the guild channel kinds, including forum and media channels.
 type channelAttributes struct {
-	ID                            string                `json:"id"`
-	Type                          int                   `json:"type"`
-	GuildID                       *string               `json:"guild_id"`
-	Name                          *string               `json:"name"`
-	Topic                         *string               `json:"topic"`
-	NSFW                          bool                  `json:"nsfw"`
-	Position                      int64                 `json:"position"`
-	ParentID                      *string               `json:"parent_id"`
-	RateLimitPerUser              int64                 `json:"rate_limit_per_user"`
-	Bitrate                       int64                 `json:"bitrate"`
-	UserLimit                     int64                 `json:"user_limit"`
-	RTCRegion                     *string               `json:"rtc_region"`
-	VideoQualityMode              int64                 `json:"video_quality_mode"`
-	DefaultAutoArchiveDuration    int64                 `json:"default_auto_archive_duration"`
-	DefaultThreadRateLimitPerUser int64                 `json:"default_thread_rate_limit_per_user"`
-	PermissionOverwrites          []permissionOverwrite `json:"permission_overwrites"`
+	Flags                         int64                     `json:"flags"`
+	DefaultSortOrder              *int64                    `json:"default_sort_order"`
+	DefaultForumLayout            int64                     `json:"default_forum_layout"`
+	DefaultReactionEmoji          *forumDefaultReactionWire `json:"default_reaction_emoji"`
+	AvailableTags                 []forumTagWire            `json:"available_tags"`
+	ID                            string                    `json:"id"`
+	Type                          int                       `json:"type"`
+	GuildID                       *string                   `json:"guild_id"`
+	Name                          *string                   `json:"name"`
+	Topic                         *string                   `json:"topic"`
+	NSFW                          bool                      `json:"nsfw"`
+	Position                      int64                     `json:"position"`
+	ParentID                      *string                   `json:"parent_id"`
+	RateLimitPerUser              int64                     `json:"rate_limit_per_user"`
+	Bitrate                       int64                     `json:"bitrate"`
+	UserLimit                     int64                     `json:"user_limit"`
+	RTCRegion                     *string                   `json:"rtc_region"`
+	VideoQualityMode              int64                     `json:"video_quality_mode"`
+	DefaultAutoArchiveDuration    int64                     `json:"default_auto_archive_duration"`
+	DefaultThreadRateLimitPerUser int64                     `json:"default_thread_rate_limit_per_user"`
+	PermissionOverwrites          []permissionOverwrite     `json:"permission_overwrites"`
 }
 
 // guildChannelsPath is the create/list endpoint for a guild's channels.

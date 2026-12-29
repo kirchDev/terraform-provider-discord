@@ -10,7 +10,7 @@ resource "discord_role" "moderator" {
   server_id   = "123456789012345678"
   name        = "Moderator"
   permissions = data.discord_permission.mod.allow_bits
-  color       = data.discord_color.blurple.dec
+  colors      = { primary_color = data.discord_color.blurple.dec }
   hoist       = true
   mentionable = true
 }

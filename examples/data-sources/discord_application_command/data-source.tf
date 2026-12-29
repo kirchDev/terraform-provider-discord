@@ -1,9 +1,11 @@
-data "discord_application_command" "ping" {
-  application_id = "123456789012345678"
+data "discord_application" "this" {}
+
+data "discord_application_command" "upload" {
+  application_id = data.discord_application.this.id
   guild_id       = "234567890123456789"
   command_id     = "345678901234567890"
 }
 
-output "ping_command_name" {
-  value = data.discord_application_command.ping.name
+output "command_options" {
+  value = jsondecode(data.discord_application_command.upload.options_json)
 }

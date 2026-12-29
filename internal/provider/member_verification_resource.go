@@ -83,10 +83,8 @@ func (r *memberVerificationResource) Metadata(_ context.Context, req resource.Me
 
 func (r *memberVerificationResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages the membership screening (\"Server Rules\") of a Community Discord guild (a singleton " +
-			"per guild) — the gate where new members must agree to the rules before they can chat. The rules are the " +
-			"`values` of a `TERMS` form field. The bot needs the **Manage Server** permission, and screening only applies " +
-			"to Community guilds.",
+		DeprecationMessage:  "Discord does not document the member-verification route for bots. Manage membership screening in Server Settings. Remove this resource from state before removing its configuration to avoid disabling screening.",
+		MarkdownDescription: "Legacy membership screening for Community guilds. The route is absent from the published Discord v10 reference and OpenAPI specification. It may stop working without notice. Existing state and imports remain supported. To migrate, first record the rules and verify them in Server Settings. Use a `removed` block with `destroy = false` or `tofu state rm` before removing the resource. Destroying the resource disables screening.",
 		Attributes: map[string]schema.Attribute{
 			"server_id": schema.StringAttribute{
 				MarkdownDescription: "Snowflake ID of the guild.",

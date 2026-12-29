@@ -33,13 +33,44 @@ output "server_name" {
 
 - `afk_channel_id` (String) Snowflake ID of the AFK channel.
 - `afk_timeout` (Number) AFK timeout in seconds.
+- `application_id` (String) ID of the application that created the guild, if any.
+- `approximate_member_count` (Number) Approximate member count.
+- `approximate_presence_count` (Number) Approximate number of online members.
+- `banner_hash` (String) Guild banner hash.
+- `default_message_notifications` (Number) Default notification setting.
 - `description` (String) Guild description.
+- `discovery_splash_hash` (String) Discovery splash hash.
+- `dm_spam_detected_at` (String) When Discord detected direct message spam.
+- `dms_disabled_until` (String) Expiration of an incident-related direct message pause.
+- `emoji_ids` (Set of String) Custom emoji IDs.
+- `explicit_content_filter` (Number) Explicit content filter level.
+- `features` (Set of String) All enabled features.
+- `home_header_hash` (String) Guild home header image hash.
 - `icon_hash` (String) Guild icon hash.
+- `invites_disabled_until` (String) Expiration of an incident-related invite pause.
+- `max_members` (Number) Maximum number of guild members.
+- `max_presences` (Number) Maximum number of presences, when available.
+- `max_stage_video_channel_users` (Number) Maximum video participants in stage channels.
+- `max_video_channel_users` (Number) Maximum participants in video channels.
+- `mfa_level` (Number) MFA requirement for moderation actions.
 - `name` (String) Guild name.
+- `nsfw_level` (Number) Guild age-restriction level.
 - `owner_id` (String) Snowflake ID of the owner.
 - `preferred_locale` (String) Preferred locale.
 - `premium_progress_bar_enabled` (Boolean) Whether the boost progress bar is enabled.
+- `premium_progress_bar_enabled_user_updated_at` (String) When a user last updated the boost progress bar setting.
+- `premium_subscription_count` (Number) Current number of boosts.
+- `premium_tier` (Number) Server Boost tier.
+- `public_updates_channel_id` (String) Community updates channel ID.
+- `raid_detected_at` (String) When Discord detected a raid.
+- `role_ids` (Set of String) Role IDs.
 - `rules_channel_id` (String) Snowflake ID of the rules channel.
+- `safety_alerts_channel_id` (String) Safety alerts channel ID.
 - `splash_hash` (String) Invite splash hash.
+- `sticker_ids` (Set of String) Custom sticker IDs.
+- `system_channel_flags` (Number) System message flags.
 - `system_channel_id` (String) Snowflake ID of the system channel.
+- `vanity_url_code` (String) Vanity invite code.
 - `verification_level` (Number) Verification level.
+- `widget_channel_id` (String) Channel selected for widget invites.
+- `widget_enabled` (Boolean) Whether the guild widget is enabled.

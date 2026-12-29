@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
@@ -32,6 +31,7 @@ type categoryChannelResource struct {
 }
 
 type categoryChannelResourceModel struct {
+	Flags    types.Int64  `tfsdk:"flags"`
 	ServerID types.String `tfsdk:"server_id"`
 	ID       types.String `tfsdk:"id"`
 	Name     types.String `tfsdk:"name"`
@@ -48,6 +48,7 @@ func (r *categoryChannelResource) Schema(_ context.Context, _ resource.SchemaReq
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages a category channel in a Discord guild.",
 		Attributes: map[string]schema.Attribute{
+			"flags": channelFlagsAttribute(),
 			"server_id": schema.StringAttribute{
 				MarkdownDescription: "Snowflake ID of the guild.",
 				Required:            true,
@@ -74,7 +75,7 @@ func (r *categoryChannelResource) Schema(_ context.Context, _ resource.SchemaReq
 }
 
 func (r *categoryChannelResource) ConfigValidators(context.Context) []resource.ConfigValidator {
-	return channelPermissionsConfigValidators()
+	return append(channelPermissionsConfigValidators(), guildChannelValidator{kind: channelTypeCategory})
 }
 
 func (r *categoryChannelResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -94,6 +95,7 @@ func (r *categoryChannelResource) body(m *categoryChannelResourceModel) map[stri
 	if v := m.Position; !v.IsNull() && !v.IsUnknown() {
 		body["position"] = v.ValueInt64()
 	}
+
 	return body
 }
 
@@ -105,12 +107,16 @@ func (r *categoryChannelResource) Create(ctx context.Context, req resource.Creat
 	}
 
 	body := r.body(&plan)
-	if setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
+	setChannelFlags(ctx, r.client, "", req.Config, body, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
 		return
 	}
 	var created channelAttributes
 	if err := r.client.Write(ctx, "POST", guildChannelsPath(plan.ServerID.ValueString()), body, &created); err != nil {
 		resp.Diagnostics.AddError("Unable to create Discord category channel", err.Error())
+		return
+	}
+	if !rememberChannel(ctx, resp, created, plan.ServerID, channelTypeCategory) {
 		return
 	}
 	plan.ID = types.StringValue(created.ID)
@@ -147,7 +153,8 @@ func (r *categoryChannelResource) Update(ctx context.Context, req resource.Updat
 	}
 
 	body := r.body(&plan)
-	if setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
+	prepareChannelUpdate(ctx, r.client, req, plan.ID.ValueString(), body, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
 		return
 	}
 	if err := r.client.Write(ctx, "PATCH", channelPath(plan.ID.ValueString()), body, nil); err != nil {
@@ -175,7 +182,7 @@ func (r *categoryChannelResource) Delete(ctx context.Context, req resource.Delet
 
 // ImportState accepts the channel id; server_id is recovered from the channel.
 func (r *categoryChannelResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+	importGuildChannel(ctx, req, resp)
 }
 
 func (r *categoryChannelResource) readInto(ctx context.Context, m *categoryChannelResourceModel) error {
@@ -183,9 +190,11 @@ func (r *categoryChannelResource) readInto(ctx context.Context, m *categoryChann
 	if err != nil {
 		return err
 	}
-	if a.GuildID != nil {
-		m.ServerID = types.StringValue(*a.GuildID)
+	if err := verifyGuildChannel(a, m.ID.ValueString(), m.ServerID.ValueString(), channelTypeCategory); err != nil {
+		return err
 	}
+	m.ServerID = types.StringValue(*a.GuildID)
+	m.Flags = types.Int64Value(a.Flags)
 	m.Name = types.StringPointerValue(a.Name)
 	m.Position = types.Int64Value(a.Position)
 	return applyLivePermissions(&m.Permissions, a.PermissionOverwrites)

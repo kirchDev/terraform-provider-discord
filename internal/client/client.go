@@ -9,7 +9,7 @@
 //     resource id is the string snowflake in the object's "id" field.
 //   - Rate limiting is real and enforced per-route: a 429 carries a JSON body
 //     {"message":...,"retry_after":<seconds>,"global":<bool>}. The client honours
-//     it (and retries transient 5xx) transparently, so resources never see a 429.
+//     it transparently. Only idempotent methods are retried on transient 5xx.
 package client
 
 import (
@@ -23,6 +23,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,11 +65,27 @@ func New(endpoint, token, auditLogReason string) *Client {
 	}
 }
 
+// WithAuditLogReason returns a client for one operation with its own reason.
+// Concurrent resource requests keep using the provider's original default.
+func (c *Client) WithAuditLogReason(reason string) *Client {
+	return &Client{httpClient: c.httpClient, endpoint: c.endpoint, token: c.token, userAgent: c.userAgent, auditLogReason: reason}
+}
+
 // Get fetches a single resource at path and, when out is non-nil, unmarshals the
 // flat JSON object into it.
 func (c *Client) Get(ctx context.Context, path string, out any) error {
 	return c.do(ctx, http.MethodGet, path, nil, out)
 }
+
+// GetRaw fetches non-JSON data (for example an invite target CSV) with
+// the same error handling and rate limits as Get.
+func (c *Client) GetRaw(ctx context.Context, path string) ([]byte, error) {
+	var raw rawResponse
+	err := c.do(ctx, http.MethodGet, path, nil, &raw)
+	return raw, err
+}
+
+type rawResponse []byte
 
 // List fetches a collection at path and returns the raw JSON array elements.
 // Each caller unmarshals an element into its own type.
@@ -125,6 +142,29 @@ func (c *Client) BotUserID(ctx context.Context) (string, error) {
 // Decodes the JSON response into out when set, and shares the same auth,
 // audit-log reason and rate-limit handling as the JSON path.
 func (c *Client) WriteMultipart(ctx context.Context, method, path string, fields map[string]string, fileField, fileName, fileMime string, content []byte, out any) error {
+	return c.writeParts(ctx, method, path, fields, []FilePart{{Field: fileField, Name: fileName, MIME: fileMime, Content: content}}, 0, out)
+}
+
+// FilePart contains bytes for a named multipart field. It does not open files
+// or follow URLs supplied by a caller.
+type FilePart struct {
+	Field   string
+	Name    string
+	MIME    string
+	Content []byte
+}
+
+// WriteMessageFiles sends the complete message or forum-post request as
+// payload_json plus indexed file parts. The request size includes all headers.
+func (c *Client) WriteMessageFiles(ctx context.Context, method, path string, body any, files []FilePart, out any) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("encoding message payload: %w", err)
+	}
+	return c.writeParts(ctx, method, path, map[string]string{"payload_json": string(data)}, files, 25<<20, out)
+}
+
+func (c *Client) writeParts(ctx context.Context, method, path string, fields map[string]string, files []FilePart, limit int, out any) error {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
 	for k, v := range fields {
@@ -132,23 +172,32 @@ func (c *Client) WriteMultipart(ctx context.Context, method, path string, fields
 			return err
 		}
 	}
-	// Set the file part's Content-Type explicitly: Discord identifies the asset
-	// format from it, and rejects the multipart default (application/octet-stream)
-	// as an "Invalid Asset".
-	h := make(textproto.MIMEHeader)
-	h.Set("Content-Disposition", fmt.Sprintf("form-data; name=%q; filename=%q", fileField, fileName))
-	if fileMime != "" {
-		h.Set("Content-Type", fileMime)
-	}
-	fw, err := w.CreatePart(h)
-	if err != nil {
-		return err
-	}
-	if _, err := fw.Write(content); err != nil {
-		return err
+	for _, part := range files {
+		if strings.ContainsAny(part.MIME+part.Field+part.Name, "\r\n\x00") {
+			return fmt.Errorf("invalid multipart file metadata")
+		}
+		// Discord uses the declared media type to identify guild expression files.
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Disposition", fmt.Sprintf("form-data; name=%q; filename=%q", part.Field, part.Name))
+		if part.MIME != "" {
+			h.Set("Content-Type", part.MIME)
+		}
+		fw, err := w.CreatePart(h)
+		if err != nil {
+			return err
+		}
+		if limit > 0 && len(part.Content) > limit-buf.Len() {
+			return fmt.Errorf("message exceeds the 25 MiB request limit")
+		}
+		if _, err := fw.Write(part.Content); err != nil {
+			return err
+		}
 	}
 	if err := w.Close(); err != nil {
 		return err
+	}
+	if limit > 0 && buf.Len() > limit {
+		return fmt.Errorf("message exceeds the 25 MiB request limit")
 	}
 	return c.doRaw(ctx, method, path, buf.Bytes(), w.FormDataContentType(), out)
 }
@@ -174,10 +223,23 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
+	status := fmt.Sprintf("discord API %s %s: status %d", e.Method, e.Path, e.StatusCode)
 	if e.Code != 0 {
-		return fmt.Sprintf("discord API %s %s: status %d (code %d): %s", e.Method, e.Path, e.StatusCode, e.Code, e.Body)
+		status += fmt.Sprintf(" (code %d)", e.Code)
 	}
-	return fmt.Sprintf("discord API %s %s: status %d: %s", e.Method, e.Path, e.StatusCode, e.Body)
+	message := status + ": " + e.Body
+	switch e.Code {
+	case 50083:
+		message += ". Unarchive the thread before changing its messages or membership."
+	case 160004:
+		message += ". This message already has a thread. Import the thread using the source message ID."
+	case 160005:
+		message += ". The thread is locked. Check MANAGE_THREADS or unlock the thread before retrying."
+	}
+	if e.StatusCode >= 500 && !idempotent(e.Method) {
+		message += ". Discord may have applied the request. Check the remote state before retrying."
+	}
+	return message
 }
 
 // rateLimitBody is the shape Discord returns on a 429.
@@ -202,8 +264,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, out a
 }
 
 // doRaw performs an authenticated request with the given Content-Type,
-// transparently retrying 429 (honouring retry_after) and transient 5xx, and
-// decodes a 2xx JSON body into out when set.
+// honours retry_after on 429 and decodes successful JSON or raw responses.
 func (c *Client) doRaw(ctx context.Context, method, path string, body []byte, contentType string, out any) error {
 	for attempt := 1; ; attempt++ {
 		var reader io.Reader
@@ -216,14 +277,19 @@ func (c *Client) doRaw(ctx context.Context, method, path string, body []byte, co
 		}
 		req.Header.Set("Authorization", "Bot "+c.token)
 		req.Header.Set("User-Agent", c.userAgent)
-		req.Header.Set("Accept", "application/json")
+		raw, wantsRaw := out.(*rawResponse)
+		if wantsRaw {
+			req.Header.Set("Accept", "*/*")
+		} else {
+			req.Header.Set("Accept", "application/json")
+		}
 		if contentType != "" {
 			req.Header.Set("Content-Type", contentType)
 		}
 		// Attribute the change in the guild audit log. Discord ignores the header
 		// on GET, so only set it on mutating requests.
 		if c.auditLogReason != "" && method != http.MethodGet {
-			req.Header.Set("X-Audit-Log-Reason", c.auditLogReason)
+			req.Header.Set("X-Audit-Log-Reason", strings.ReplaceAll(url.QueryEscape(c.auditLogReason), "+", "%20"))
 		}
 
 		res, err := c.httpClient.Do(req)
@@ -245,8 +311,10 @@ func (c *Client) doRaw(ctx context.Context, method, path string, body []byte, co
 			continue
 		}
 
-		// Transient server errors: exponential backoff and retry.
-		if res.StatusCode >= 500 && attempt < maxAttempts {
+		// A 5xx can arrive after Discord committed a change. Replaying a POST
+		// could create another invite, channel, message or sticker. PATCH can
+		// also create nested objects. A 429 above is an explicit rejection.
+		if res.StatusCode >= 500 && idempotent(method) && attempt < maxAttempts {
 			if err := sleepCtx(ctx, backoff(attempt)); err != nil {
 				return err
 			}
@@ -262,13 +330,21 @@ func (c *Client) doRaw(ctx context.Context, method, path string, body []byte, co
 			return apiErr
 		}
 
-		if out != nil && len(data) > 0 {
+		if wantsRaw {
+			*raw = data
+		} else if out != nil && len(data) > 0 {
 			if err := json.Unmarshal(data, out); err != nil {
 				return fmt.Errorf("decoding %s %s response: %w", method, path, err)
 			}
 		}
 		return nil
 	}
+}
+
+// Only the idempotent methods used by the provider are safe to replay
+// after an ambiguous failure (RFC 9110, section 9.2.2).
+func idempotent(method string) bool {
+	return method == http.MethodGet || method == http.MethodPut || method == http.MethodDelete
 }
 
 // retryAfter derives how long to wait before retrying a 429.

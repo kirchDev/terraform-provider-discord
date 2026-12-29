@@ -25,6 +25,6 @@ resource "discord_member_nickname" "alice" {
 
 ### Required
 
-- `nick` (String) Nickname to set for the member.
+- `nick` (String) Nickname to set (up to 32 characters). Use an empty string to clear it. For the current bot, this uses `/members/@me`.
 - `server_id` (String) Snowflake ID of the guild.
 - `user_id` (String) Snowflake ID of the member's user.
