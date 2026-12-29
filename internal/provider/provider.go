@@ -304,6 +304,9 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewApplicationEmojisDataSource,
 		NewApplicationRoleConnectionMetadataDataSource,
 		NewApplicationActivityInstanceDataSource,
+		NewApplicationIdentitiesDataSource,
+		NewApplicationIdentitiesByExternalIDDataSource,
+		NewApplicationIdentityProfileDataSource,
 		NewGatewayDataSource,
 
 		// Subscriptions
