@@ -200,6 +200,7 @@ func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resourc
 
 		// Events and stages
 		NewScheduledEventResource,
+		NewScheduledEventExceptionResource,
 		NewStageInstanceResource,
 
 		// Guild assets
@@ -289,6 +290,12 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewWebhookDataSource,
 		NewChannelWebhooksDataSource,
 		NewGuildWebhooksDataSource,
+
+		// Events and stages
+		NewScheduledEventDataSource,
+		NewScheduledEventsDataSource,
+		NewScheduledEventUsersDataSource,
+		NewScheduledEventUserCountsDataSource,
 
 		// Guild assets
 		NewEmojiDataSource,
