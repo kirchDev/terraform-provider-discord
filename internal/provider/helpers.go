@@ -26,10 +26,9 @@ func decodeDataURI(s string) (mime string, data []byte, err error) {
 	if !ok {
 		return "", nil, fmt.Errorf("malformed data URI: missing comma")
 	}
-	if !strings.Contains(meta, "base64") {
+	if mime, ok = strings.CutSuffix(meta, ";base64"); !ok || mime == "" || strings.ContainsAny(mime, "\r\n\x00") {
 		return "", nil, fmt.Errorf("data URI must be base64-encoded")
 	}
-	mime = strings.TrimSuffix(meta, ";base64")
 	data, err = base64.StdEncoding.DecodeString(payload)
 	if err != nil {
 		return "", nil, fmt.Errorf("decoding data URI payload: %w", err)
@@ -43,6 +42,12 @@ func extForMime(mime string) string {
 	switch mime {
 	case "image/png":
 		return "png"
+	case "image/webp":
+		return "webp"
+	case "image/avif":
+		return "avif"
+	case "image/jpeg":
+		return "jpg"
 	case "image/apng":
 		return "apng"
 	case "image/gif":
@@ -96,7 +101,7 @@ func strSet(ctx context.Context, set types.Set) ([]string, bool, error) {
 	return out, true, nil
 }
 
-// setOfStrings builds a tfsdk string set from a slice (nil → empty set). The bool
+// setOfStrings builds a tfsdk string set from a slice (nil → null). The bool
 // reports whether conversion failed.
 func setOfStrings(ctx context.Context, in []string) (types.Set, bool) {
 	set, d := types.SetValueFrom(ctx, types.StringType, in)
@@ -115,7 +120,7 @@ func notFound(err error) bool {
 
 // findInList GETs the collection at path and returns the first element whose
 // idOf(...) equals id, or errNotInCollection. Used where Discord has no clean
-// single-item read (e.g. a role within a guild, an overwrite within a channel).
+// single-item read (e.g. a tag on a forum channel).
 func findInList[T any](ctx context.Context, c *client.Client, path, id string, idOf func(*T) string) (*T, error) {
 	raws, err := c.List(ctx, path)
 	if err != nil {
