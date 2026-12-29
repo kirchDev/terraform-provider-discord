@@ -101,6 +101,8 @@ The provider authenticates as a bot. User OAuth flows, live Gateway and voice se
 <details>
 <summary>Upgrade and ownership notes</summary>
 
+**Coming from v0.11.0?** Follow the [migration guide](MIGRATION.md) before you change the provider version.
+
 - **Roles** — replace `color = n` with `colors = { primary_color = n }`. Use only one form. An unchanged scalar preserves gradients on unrelated edits. Changing the scalar sets a solid color. A configured `colors` object manages all components, so include secondary and tertiary colors you want to keep. Remove `description` from a role because Discord has no matching setting.
 - **Guilds** — `discord_managed_server` adopts an existing guild. Discord deprecated guild creation and region selection. This provider never transfers ownership. Onboarding uses PUT and reads back nested prompts and options. Destroying a welcome screen disables it. The legacy `discord_member_verification` endpoint is undocumented. Use a `removed` block with `destroy = false` or carefully remove its state binding to stop managing screening without disabling it.
 - **Channels** — the bot needs `VIEW_CHANNEL` for all channels involved in ordering. Pick one owner for overwrites. Use inline `permissions`, separate `discord_channel_permission` resources or category synchronization. Voice status is write-only in the REST API. An explicit empty string clears it.
