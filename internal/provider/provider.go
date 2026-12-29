@@ -222,7 +222,11 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewGuildVanityURLDataSource,
 		NewWelcomeScreenDataSource,
 		NewServerOnboardingDataSource,
+		NewGuildHomeSettingsDataSource,
 		NewGuildIntegrationsDataSource,
+		NewGuildJoinRequestsDataSource,
+		NewGuildPruneCountDataSource,
+		NewGuildAuditLogDataSource,
 
 		// Roles and permissions
 		NewRoleDataSource,
@@ -282,6 +286,7 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewApplicationDataSource,
 		NewApplicationBotDataSource,
 		NewApplicationCommandDataSource,
+		NewGatewayDataSource,
 
 		// Local helpers
 		NewColorDataSource,
