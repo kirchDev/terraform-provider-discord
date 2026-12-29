@@ -331,6 +331,8 @@ func TestScheduledEventAndStageImportValidation(t *testing.T) {
 		{&scheduledEventExceptionResource{}, "123/456/789"},
 		{&scheduledEventExceptionResource{}, "123/456//2030-07-01T18:00:00Z"},
 		{&scheduledEventExceptionResource{}, "123/456/789/not-a-date"},
+		{&stageInstanceResource{}, "123/456"},
+		{&stageInstanceResource{}, ""},
 	} {
 		var resp frameworkresource.ImportStateResponse
 		tc.resource.ImportState(t.Context(), frameworkresource.ImportStateRequest{ID: tc.id}, &resp)

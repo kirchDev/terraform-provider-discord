@@ -296,6 +296,7 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewScheduledEventsDataSource,
 		NewScheduledEventUsersDataSource,
 		NewScheduledEventUserCountsDataSource,
+		NewStageInstanceDataSource,
 
 		// Guild assets
 		NewEmojiDataSource,

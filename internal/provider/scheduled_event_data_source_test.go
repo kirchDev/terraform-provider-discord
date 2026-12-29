@@ -56,6 +56,8 @@ func TestAccScheduledEventDataSources(t *testing.T) {
 			fmt.Fprint(w, `[{"guild_scheduled_event_id":"456","guild_scheduled_event_exception_id":"555","user_id":"777","response":0,"member":{"nick":"John","roles":["987"]}}]`)
 		case eventTestPath + "/users":
 			fmt.Fprint(w, `[{"guild_scheduled_event_id":"456","user":{"id":"888","username":"tim","global_name":"Tim"}}]`)
+		case "/stage-instances/333":
+			fmt.Fprint(w, `{"guild_id":"123","channel_id":"333","id":"444","topic":"Live","privacy_level":2,"guild_scheduled_event_id":"456","discoverable_disabled":true}`)
 		default:
 			t.Errorf("unexpected path %s", r.URL)
 			http.NotFound(w, r)
@@ -89,6 +91,9 @@ data "discord_scheduled_event_users" "occurrence" {
   before       = "888"
   limit        = 5
 }
+data "discord_stage_instance" "live" {
+  channel_id = "333"
+}
 `,
 			Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr("data.discord_scheduled_event.meeting", "creator_id", "789"),
@@ -107,6 +112,9 @@ data "discord_scheduled_event_users" "occurrence" {
 				resource.TestCheckResourceAttr("data.discord_scheduled_event_users.occurrence", "users.0.nick", "John"),
 				resource.TestCheckResourceAttr("data.discord_scheduled_event_users.occurrence", "users.0.exception_id", "555"),
 				resource.TestCheckTypeSetElemAttr("data.discord_scheduled_event_users.occurrence", "users.0.roles.*", "987"),
+				resource.TestCheckResourceAttr("data.discord_stage_instance.live", "id", "444"),
+				resource.TestCheckResourceAttr("data.discord_stage_instance.live", "guild_scheduled_event_id", "456"),
+				resource.TestCheckResourceAttr("data.discord_stage_instance.live", "discoverable_disabled", "true"),
 			),
 		}},
 	})
