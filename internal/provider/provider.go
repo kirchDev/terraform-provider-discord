@@ -250,6 +250,12 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		// Guild assets
 		NewEmojiDataSource,
 		NewEmojisDataSource,
+		NewStickerDataSource,
+		NewStickersDataSource,
+		NewStickerPackDataSource,
+		NewStickerPacksDataSource,
+		NewSoundboardSoundDataSource,
+		NewSoundboardSoundsDataSource,
 
 		// Applications
 		NewApplicationDataSource,

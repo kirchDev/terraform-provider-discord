@@ -70,3 +70,12 @@ func TestGuildSettingsLookups(t *testing.T) {
 		}
 	})
 }
+
+func TestLocalImageFormats(t *testing.T) {
+	for _, ext := range []string{"webp", "avif"} {
+		mime := mimeForFile("asset." + strings.ToUpper(ext))
+		if mime != "image/"+ext || extForMime(mime) != ext {
+			t.Fatalf("unrecognized extension %s: %s", ext, mime)
+		}
+	}
+}

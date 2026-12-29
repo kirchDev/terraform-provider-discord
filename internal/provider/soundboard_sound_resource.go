@@ -8,7 +8,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/float64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -21,9 +20,11 @@ import (
 // refreshed in Read. Sounds live under /guilds/{server_id}/soundboard-sounds. ---
 
 var (
-	_ resource.Resource                = (*soundboardSoundResource)(nil)
-	_ resource.ResourceWithConfigure   = (*soundboardSoundResource)(nil)
-	_ resource.ResourceWithImportState = (*soundboardSoundResource)(nil)
+	_ resource.ResourceWithModifyPlan     = (*soundboardSoundResource)(nil)
+	_ resource.ResourceWithValidateConfig = (*soundboardSoundResource)(nil)
+	_ resource.Resource                   = (*soundboardSoundResource)(nil)
+	_ resource.ResourceWithConfigure      = (*soundboardSoundResource)(nil)
+	_ resource.ResourceWithImportState    = (*soundboardSoundResource)(nil)
 )
 
 // NewSoundboardSoundResource returns a new discord_soundboard_sound resource.
@@ -36,6 +37,7 @@ type soundboardSoundResource struct {
 }
 
 type soundboardSoundResourceModel struct {
+	CreatorID    types.String  `tfsdk:"creator_id"`
 	ServerID     types.String  `tfsdk:"server_id"`
 	ID           types.String  `tfsdk:"id"`
 	Name         types.String  `tfsdk:"name"`
@@ -48,11 +50,14 @@ type soundboardSoundResourceModel struct {
 
 // soundboardSoundAttributes mirrors a Discord soundboard sound object.
 type soundboardSoundAttributes struct {
-	Name      string  `json:"name"`
-	Volume    float64 `json:"volume"`
-	EmojiID   *string `json:"emoji_id"`
-	EmojiName *string `json:"emoji_name"`
-	Available bool    `json:"available"`
+	User      expressionCreator `json:"user"`
+	ID        string            `json:"sound_id"`
+	GuildID   *string           `json:"guild_id"`
+	Name      string            `json:"name"`
+	Volume    float64           `json:"volume"`
+	EmojiID   *string           `json:"emoji_id"`
+	EmojiName *string           `json:"emoji_name"`
+	Available bool              `json:"available"`
 }
 
 func (r *soundboardSoundResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -61,39 +66,33 @@ func (r *soundboardSoundResource) Metadata(_ context.Context, req resource.Metad
 
 func (r *soundboardSoundResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages a soundboard sound within a Discord guild.",
+		MarkdownDescription: "Manages a [guild soundboard sound](https://docs.discord.com/developers/resources/soundboard#create-guild-soundboard-sound). Import with `server_id/sound_id`.",
 		Attributes: map[string]schema.Attribute{
-			"server_id": schema.StringAttribute{
-				MarkdownDescription: "Snowflake ID of the guild the sound belongs to.",
-				Required:            true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
-			},
+			"server_id":  resourceID("guild"),
+			"creator_id": schema.StringAttribute{Computed: true, MarkdownDescription: "Uploader ID, when visible to the bot."},
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Snowflake ID of the soundboard sound.",
 				Computed:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"name": schema.StringAttribute{
-				MarkdownDescription: "Sound name.",
+				MarkdownDescription: "Sound name, 2–32 characters.",
 				Required:            true,
 			},
-			"sound_data_uri": schema.StringAttribute{
-				MarkdownDescription: "Base64 data URI of the sound file (mp3 or ogg). Write-only: uploaded at creation and not refreshed from the API.",
-				Required:            true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
-			},
+			"sound_data_uri": expressionUpload("MP3 or Ogg data URI up to 512 KiB and 5.2 seconds."),
 			"volume": schema.Float64Attribute{
-				MarkdownDescription: "Playback volume of the sound, between 0 and 1.",
+				MarkdownDescription: "Volume between 0 and 1. Discord defaults to 1 at creation. Omit to keep the current value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             float64default.StaticFloat64(1),
 			},
 			"emoji_id": schema.StringAttribute{
-				MarkdownDescription: "Snowflake ID of a custom emoji shown for the sound.",
+				Computed:            true,
+				MarkdownDescription: "Custom emoji ID. Mutually exclusive with `emoji_name`. Omit both attributes to leave an existing emoji alone.",
 				Optional:            true,
 			},
 			"emoji_name": schema.StringAttribute{
-				MarkdownDescription: "Unicode emoji shown for the sound.",
+				Computed:            true,
+				MarkdownDescription: "Unicode emoji. Mutually exclusive with `emoji_id`. Set this to an empty string to remove either kind of emoji.",
 				Optional:            true,
 			},
 			"available": schema.BoolAttribute{
@@ -126,6 +125,10 @@ func (r *soundboardSoundResource) Create(ctx context.Context, req resource.Creat
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if plan.SoundDataURI.ValueString() == "" {
+		missingUpload(&resp.Diagnostics, "sound_data_uri")
+		return
+	}
 
 	body := map[string]any{
 		"name":  plan.Name.ValueString(),
@@ -137,7 +140,7 @@ func (r *soundboardSoundResource) Create(ctx context.Context, req resource.Creat
 	if v := plan.EmojiID; !v.IsNull() && !v.IsUnknown() {
 		body["emoji_id"] = v.ValueString()
 	}
-	if v := plan.EmojiName; !v.IsNull() && !v.IsUnknown() {
+	if v := plan.EmojiName; v.ValueString() != "" {
 		body["emoji_name"] = v.ValueString()
 	}
 
@@ -148,7 +151,13 @@ func (r *soundboardSoundResource) Create(ctx context.Context, req resource.Creat
 		resp.Diagnostics.AddError("Unable to create Discord soundboard sound", err.Error())
 		return
 	}
+	if !validSnowflake(created.SoundID) {
+		resp.Diagnostics.AddError("Missing Discord ID", "The create response did not contain a valid ID. Check the guild before retrying.")
+		return
+	}
 	plan.ID = types.StringValue(created.SoundID)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("server_id"), plan.ServerID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), plan.ID)...)
 
 	if err := r.readInto(ctx, &plan); err != nil {
 		resp.Diagnostics.AddError("Unable to read soundboard sound after create", err.Error())
@@ -175,27 +184,35 @@ func (r *soundboardSoundResource) Read(ctx context.Context, req resource.ReadReq
 }
 
 func (r *soundboardSoundResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan soundboardSoundResourceModel
+	var plan, prior soundboardSoundResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-
-	body := map[string]any{"name": plan.Name.ValueString()}
-	if v := plan.Volume; !v.IsNull() && !v.IsUnknown() {
-		body["volume"] = v.ValueFloat64()
+	body := map[string]any{}
+	if !plan.Name.Equal(prior.Name) {
+		body["name"] = plan.Name.ValueString()
 	}
-	if v := plan.EmojiID; !v.IsNull() && !v.IsUnknown() {
-		body["emoji_id"] = v.ValueString()
-	}
-	if v := plan.EmojiName; !v.IsNull() && !v.IsUnknown() {
-		body["emoji_name"] = v.ValueString()
-	}
-	if err := r.client.Write(ctx, "PATCH", r.soundsPath(&plan)+"/"+plan.ID.ValueString(), body, nil); err != nil {
-		resp.Diagnostics.AddError("Unable to update Discord soundboard sound", err.Error())
+	var config soundboardSoundResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
+	if known(config.Volume) && !plan.Volume.Equal(prior.Volume) {
+		body["volume"] = plan.Volume.ValueFloat64()
+	}
+	if (known(config.EmojiID) || known(config.EmojiName)) && (!plan.EmojiID.Equal(prior.EmojiID) || !plan.EmojiName.Equal(prior.EmojiName)) {
+		body["emoji_id"] = nullableText(config.EmojiID)
+		body["emoji_name"] = nullableText(config.EmojiName)
+	}
+	if len(body) > 0 {
+		if err := r.client.Write(ctx, "PATCH", r.soundsPath(&plan)+"/"+plan.ID.ValueString(), body, nil); err != nil {
+			resp.Diagnostics.AddError("Unable to update Discord soundboard sound", err.Error())
+			return
+		}
 
+	}
 	if err := r.readInto(ctx, &plan); err != nil {
 		resp.Diagnostics.AddError("Unable to read soundboard sound after update", err.Error())
 		return
@@ -217,7 +234,7 @@ func (r *soundboardSoundResource) Delete(ctx context.Context, req resource.Delet
 // ImportState accepts "server_id/sound_id".
 func (r *soundboardSoundResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	parts := strings.Split(req.ID, "/")
-	if len(parts) != 2 {
+	if len(parts) != 2 || !validSnowflake(parts[0]) || !validSnowflake(parts[1]) {
 		resp.Diagnostics.AddError("Invalid import ID", "Expected \"server_id/sound_id\".")
 		return
 	}
@@ -232,10 +249,14 @@ func (r *soundboardSoundResource) readInto(ctx context.Context, m *soundboardSou
 	if err := r.client.Get(ctx, r.soundsPath(m)+"/"+m.ID.ValueString(), &a); err != nil {
 		return err
 	}
+	if a.ID != m.ID.ValueString() {
+		return fmt.Errorf("received a different soundboard sound ID")
+	}
+	m.CreatorID = types.StringPointerValue(a.User.ID)
 	m.Name = types.StringValue(a.Name)
 	m.Volume = types.Float64Value(a.Volume)
 	m.EmojiID = types.StringPointerValue(a.EmojiID)
-	m.EmojiName = types.StringPointerValue(a.EmojiName)
+	m.EmojiName = keepClearedText(m.EmojiName, a.EmojiName)
 	m.Available = types.BoolValue(a.Available)
 	return nil
 }
