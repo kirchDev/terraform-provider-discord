@@ -187,6 +187,8 @@ func (p *DiscordProvider) Resources(_ context.Context) []func() resource.Resourc
 
 		// Messages
 		NewMessageResource,
+		NewMessagePinResource,
+		NewMessageReactionResource,
 
 		// Invites and webhooks
 		NewInviteResource,
@@ -249,6 +251,13 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewMembersDataSource,
 		NewGuildBanDataSource,
 		NewBansDataSource,
+
+		// Messages
+		NewMessageDataSource,
+		NewMessagesDataSource,
+		NewChannelPinsDataSource,
+		NewMessageReactionUsersDataSource,
+		NewPollAnswerVotersDataSource,
 
 		// Invites and webhooks
 		NewInviteDataSource,
