@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"slices"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
@@ -55,6 +56,9 @@ type applicationWire struct {
 	RoleConnectionsVerificationURL    *string                               `json:"role_connections_verification_url"`
 	InteractionsEndpointURL           *string                               `json:"interactions_endpoint_url"`
 	EventWebhooksURL                  *string                               `json:"event_webhooks_url"`
+	ExplicitContentFilter             *int64                                `json:"explicit_content_filter"`
+	MaxParticipants                   *int64                                `json:"max_participants"`
+	EligibleOAuth2Scopes              []string                              `json:"eligible_oauth2_scopes"`
 	EventWebhooksStatus               *int64                                `json:"event_webhooks_status"`
 	EventWebhooksTypes                []string                              `json:"event_webhooks_types"`
 	Tags                              []string                              `json:"tags"`
@@ -93,6 +97,9 @@ type applicationDataSourceModel struct {
 	RoleConnectionsVerificationURL    types.String `tfsdk:"role_connections_verification_url"`
 	InteractionsEndpointURL           types.String `tfsdk:"interactions_endpoint_url"`
 	EventWebhooksURL                  types.String `tfsdk:"event_webhooks_url"`
+	ExplicitContentFilter             types.Int64  `tfsdk:"explicit_content_filter"`
+	MaxParticipants                   types.Int64  `tfsdk:"max_participants"`
+	EligibleOAuth2Scopes              types.Set    `tfsdk:"eligible_oauth2_scopes"`
 	EventWebhooksStatus               types.Int64  `tfsdk:"event_webhooks_status"`
 	EventWebhooksTypes                types.Set    `tfsdk:"event_webhooks_types"`
 	Tags                              types.Set    `tfsdk:"tags"`
@@ -127,6 +134,9 @@ func applicationReadOnlyAttributes() map[string]schema.Attribute {
 		"terms_of_service_url":                 schema.StringAttribute{MarkdownDescription: "Application terms of service URL.", Computed: true},
 		"privacy_policy_url":                   schema.StringAttribute{MarkdownDescription: "Application privacy policy URL.", Computed: true},
 		"rpc_origins":                          schema.SetAttribute{MarkdownDescription: "Allowed RPC origins, if enabled.", ElementType: types.StringType, Computed: true},
+		"explicit_content_filter":              schema.Int64Attribute{MarkdownDescription: "Application setting for interactions, reported by the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) only. `0` inherits the guild filter and `1` always scans interactions. Null if unavailable.", Computed: true},
+		"max_participants":                     schema.Int64Attribute{MarkdownDescription: "Raw [Activity](https://docs.discord.com/developers/activities/development-guides/assets-and-metadata) participant limit from the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions). Preserves `-1` as returned. Null if unavailable.", Computed: true},
+		"eligible_oauth2_scopes":               schema.SetAttribute{MarkdownDescription: "OAuth2 scopes the application is eligible to request, as reported by the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions). Eligibility does not grant authorization. Null if unavailable. An empty set means Discord returned no scopes.", ElementType: types.StringType, Computed: true},
 		"redirect_uris":                        schema.SetAttribute{MarkdownDescription: "OAuth2 redirect URIs registered for the application.", ElementType: types.StringType, Computed: true},
 		"flags":                                schema.Int64Attribute{MarkdownDescription: "Legacy numeric application flags (bits 0–30). Use `flags_new` for the full set.", Computed: true},
 		"flags_new":                            schema.StringAttribute{MarkdownDescription: "Full application flags as a decimal string, including bits above 30.", Computed: true},
@@ -196,6 +206,8 @@ func (m *applicationDataSourceModel) refresh(ctx context.Context, a applicationW
 	m.RoleConnectionsVerificationURL = applicationNullableString(m.RoleConnectionsVerificationURL, a.RoleConnectionsVerificationURL)
 	m.InteractionsEndpointURL = applicationNullableString(m.InteractionsEndpointURL, a.InteractionsEndpointURL)
 	m.EventWebhooksURL = applicationNullableString(m.EventWebhooksURL, a.EventWebhooksURL)
+	m.ExplicitContentFilter = types.Int64PointerValue(a.ExplicitContentFilter)
+	m.MaxParticipants = types.Int64PointerValue(a.MaxParticipants)
 	m.EventWebhooksStatus = types.Int64PointerValue(a.EventWebhooksStatus)
 	set := func(values []string) types.Set {
 		if values == nil {
@@ -204,6 +216,12 @@ func (m *applicationDataSourceModel) refresh(ctx context.Context, a applicationW
 		result, d := types.SetValueFrom(ctx, types.StringType, values)
 		diags.Append(d...)
 		return result
+	}
+	m.EligibleOAuth2Scopes = types.SetNull(types.StringType)
+	if a.EligibleOAuth2Scopes != nil {
+		// The API returns an array and does not guarantee unique scopes.
+		scopes := slices.Sorted(slices.Values(a.EligibleOAuth2Scopes))
+		m.EligibleOAuth2Scopes = set(slices.Compact(scopes))
 	}
 	m.RPCOrigins = set(a.RPCOrigins)
 	m.RedirectURIs = set(a.RedirectURIs)

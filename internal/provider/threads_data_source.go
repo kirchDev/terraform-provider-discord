@@ -45,7 +45,7 @@ func mergeThreadMembership(threads []channelDetails, members []threadMembership)
 func NewActiveThreadsDataSource() datasource.DataSource {
 	return &lookupDataSource{
 		name: "active_threads", description: "Lists [active public and private threads](https://docs.discord.com/developers/resources/guild#list-active-guild-threads) visible to the bot, including forum and media posts. Membership fields describe the bot when it has joined.",
-		attributes: map[string]schema.Attribute{"server_id": lookupID("guild"), "threads": lookupRows("Active threads, newest first.", channelColumns())},
+		attributes: map[string]schema.Attribute{"server_id": lookupID("guild"), "threads": lookupRows("Active threads, newest first.", threadView.columns())},
 		read: func(ctx context.Context, c *client.Client, v lookupFields) error {
 			threads, more, err := threadPage(ctx, c, "/guilds/"+v.text("server_id")+"/threads/active")
 			if err != nil {
@@ -54,7 +54,7 @@ func NewActiveThreadsDataSource() datasource.DataSource {
 			if more != nil && *more {
 				return fmt.Errorf("incomplete active threads response. Discord does not document pagination for this route")
 			}
-			v["threads"], err = channelRows(threads)
+			v["threads"], err = threadView.rows(threads, nil)
 			return err
 		},
 	}
@@ -66,7 +66,7 @@ func NewArchivedThreadsDataSource() datasource.DataSource {
 		attributes: map[string]schema.Attribute{
 			"channel_id": lookupID("parent channel"),
 			"visibility": schema.StringAttribute{Optional: true, MarkdownDescription: "Choose `public` (default), `private` or `joined_private`. The last option is limited to private threads the bot joined.", Validators: []validator.String{stringOneOf("public", "private", "joined_private")}},
-			"threads":    lookupRows("Archived threads in descending archive time, or descending ID for joined private threads.", channelColumns()),
+			"threads":    lookupRows("Archived threads in descending archive time, or descending ID for joined private threads.", threadView.columns()),
 		},
 		read: func(ctx context.Context, c *client.Client, v lookupFields) error {
 			route := channelPath(v.text("channel_id"))
@@ -91,7 +91,7 @@ func NewArchivedThreadsDataSource() datasource.DataSource {
 			if err != nil {
 				return err
 			}
-			v["threads"], err = channelRows(threads)
+			v["threads"], err = threadView.rows(threads, nil)
 			return err
 		},
 	}

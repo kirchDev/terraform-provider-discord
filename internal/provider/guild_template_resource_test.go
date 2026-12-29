@@ -11,7 +11,7 @@ import (
 )
 
 func TestGuildTemplateLookups(t *testing.T) {
-	const object = `{"code":"abc","name":"Server","creator_id":"4","creator":{"username":"owner"},"source_guild_id":"3","is_dirty":true,"serialized_source_guild":{"channels":[{"id":2}]}}`
+	const object = `{"code":"abc","name":"Server","creator_id":"4","creator":{"username":"owner"},"source_guild_id":"3","is_dirty":true,"serialized_source_guild":{"channels":[{"id":2,"template":"layout","theme_color":42,"default_tag_setting":"match_some"}]}}`
 	single := readDataSource(t, NewGuildTemplateDataSource(), `{"code":"abc"}`, lookupResponse(t, "/guilds/templates/abc", object), "")
 	list := readDataSource(t, NewGuildTemplatesDataSource(), `{"server_id":"3"}`, lookupResponse(t, "/guilds/3/templates", "["+object+"]"), "")
 	row := lookupRow(t, list, "templates", 0)
@@ -20,7 +20,7 @@ func TestGuildTemplateLookups(t *testing.T) {
 			t.Errorf("different %s: %v vs %v", key, single[key], v)
 		}
 	}
-	if !single["is_dirty"].Equal(types.BoolValue(true)) || !single["serialized_source_guild_json"].Equal(types.StringValue(`{"channels":[{"id":2}]}`)) {
+	if !single["is_dirty"].Equal(types.BoolValue(true)) || !single["serialized_source_guild_json"].Equal(types.StringValue(`{"channels":[{"id":2,"template":"layout","theme_color":42,"default_tag_setting":"match_some"}]}`)) {
 		t.Fatal(single)
 	}
 	assertResourceValidation(t, "guild_template", `{"server_id":"3","name":"ok","description":"`+strings.Repeat("x", 121)+`"}`, "Template description too long")

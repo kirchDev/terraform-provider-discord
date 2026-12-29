@@ -53,6 +53,9 @@ type channelAttributes struct {
 	PermissionOverwrites          []permissionOverwrite     `json:"permission_overwrites"`
 }
 
+// Both the channel default and an individual thread search use this exact enum.
+func validTagSetting(s string) bool { return s == "match_all" || s == "match_some" }
+
 // guildChannelsPath is the create/list endpoint for a guild's channels.
 func guildChannelsPath(guildID string) string {
 	return "/guilds/" + guildID + "/channels"
@@ -65,7 +68,8 @@ func channelPath(id string) string {
 
 // readChannel GETs a channel by id.
 func readChannel(ctx context.Context, c *client.Client, id string) (*channelAttributes, error) {
-	var a channelAttributes
+	// GUILD_TEXT is zero. A missing or null type must not confirm it.
+	a := channelAttributes{Type: -1}
 	if err := c.Get(ctx, channelPath(id), &a); err != nil {
 		return nil, err
 	}

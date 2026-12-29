@@ -384,6 +384,9 @@ func (r *threadResource) readInto(ctx context.Context, m *threadResourceModel) e
 		if parent.ID != *a.ParentID {
 			return fmt.Errorf("unexpected parent channel ID")
 		}
+		if parent.Type < 0 {
+			return fmt.Errorf("missing or invalid parent channel type in Discord response")
+		}
 		if parent.Type == channelTypeForum || parent.Type == channelTypeMedia {
 			return fmt.Errorf("thread %s is a forum or media post. Import it with discord_forum_post", a.ID)
 		}

@@ -31,7 +31,7 @@ func searchColumns() map[string]schema.Attribute {
 		"min_id": optionalLookupID("Find entries after this ID."), "max_id": optionalLookupID("Find entries before this ID."),
 		"sort_order":    schema.StringAttribute{Optional: true, MarkdownDescription: "Sort direction, `asc` or `desc`. Ignored for relevance."},
 		"total_results": lookupInt("Total results reported by Discord, which may change between calls."),
-		"threads":       lookupRows("Matching or associated threads and the bot's memberships.", channelColumns()),
+		"threads":       lookupRows("Matching or associated threads and the bot's memberships.", threadView.columns()),
 	}
 }
 
@@ -69,7 +69,7 @@ func searchParams(v lookupFields, sortModes ...string) (url.Values, error) {
 	if params.Has("sort_by") && !slices.Contains(sortModes, params.Get("sort_by")) {
 		return nil, fmt.Errorf("sort_by must be one of %s", strings.Join(sortModes, ", "))
 	}
-	if params.Has("tag_setting") && !slices.Contains([]string{"match_all", "match_some"}, params.Get("tag_setting")) {
+	if params.Has("tag_setting") && !validTagSetting(params.Get("tag_setting")) {
 		return nil, fmt.Errorf("tag_setting must be match_all or match_some")
 	}
 	if utf8.RuneCountInString(params.Get("name")) > 100 || utf8.RuneCountInString(params.Get("content")) > 1024 {
@@ -214,7 +214,7 @@ func NewGuildMessageSearchDataSource() datasource.DataSource {
 			v["documents_indexed"] = types.Int64PointerValue(result.Documents)
 			v["doing_deep_historical_index"] = types.BoolValue(result.Deep)
 			mergeThreadMembership(result.Threads, result.Members)
-			v["threads"], err = channelRows(result.Threads)
+			v["threads"], err = threadView.rows(result.Threads, nil)
 			return err
 		}}
 }
@@ -258,7 +258,7 @@ func NewThreadSearchDataSource() datasource.DataSource {
 				}
 			}
 			mergeThreadMembership(result.Threads, result.Members)
-			v["threads"], err = channelRows(result.Threads)
+			v["threads"], err = threadView.rows(result.Threads, nil)
 			if err != nil {
 				return err
 			}

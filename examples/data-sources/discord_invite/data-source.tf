@@ -11,6 +11,14 @@ output "invite_role_ids" {
   value = data.discord_invite.main.role_ids
 }
 
+# Either target ID can be null when Discord omits it.
+output "reported_invite_target" {
+  value = {
+    channel_id = data.discord_invite.main.target_channel_id
+    message_id = data.discord_invite.main.target_message_id
+  }
+}
+
 # Include the scheduled event in the invite lookup.
 data "discord_invite" "event" {
   code                     = "abcdef"

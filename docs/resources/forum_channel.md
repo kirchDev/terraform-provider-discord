@@ -32,6 +32,24 @@ resource "discord_forum_channel" "help" {
   default_sort_order   = 0
   default_forum_layout = 1
 
+  # Optional second apply, after checking the new forum ID and guild.
+  # default_tag_setting = "match_some"
+
+  # For critical forums, consider lifecycle { prevent_destroy = true }.
+  # It blocks planned destruction only while configured. A failed create
+  # can still taint the forum. Discard replacement plans and make a
+  # protected state backup. Check the ID, guild and live settings. Only if
+  # the existing forum was marked in error, run tofu untaint
+  # discord_forum_channel.help or terraform untaint discord_forum_channel.help
+  # and plan again with refresh enabled.
+  #
+  # If the first read never succeeds, restore access with the original bot.
+  # A 404 or missing permission does not prove deletion. Only after independently
+  # confirming deletion of that exact forum for this bot and guild, back up
+  # state securely and remove only this binding with tofu state rm
+  # discord_forum_channel.help or terraform state rm discord_forum_channel.help.
+  # Check a fresh plan before applying. Do not force recreation.
+
   # Every post must carry at least one tag, so a discord_forum_post into this
   # forum must set `tags`.
   require_tag = true
@@ -68,6 +86,7 @@ resource "discord_forum_channel" "help" {
 - `default_reaction_emoji_id` (String) Snowflake ID of the default reaction emoji (custom emoji).
 - `default_reaction_emoji_name` (String) Unicode emoji used as the default reaction.
 - `default_sort_order` (Number) Default sort order of posts (`0` latest activity, `1` creation date).
+- `default_tag_setting` (String) Default post tag matching mode. Use `match_all` for all selected tags or `match_some` for at least one. Omit or set to null to leave Discord's value unmanaged. `data.discord_thread_search.tag_setting` applies to one search. Only the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) defines this channel field. For a critical forum, create or import it first, verify the ID and guild, then add the setting in a second apply. An omitted readback leaves the requested setting unconfirmed and fails the write. A different value or explicit null also fails. A failed create can taint the forum. Discard replacement plans, make a protected state backup and verify the channel ID, guild and actual settings in Discord. Only for a verified instance marked in error, run `tofu untaint ADDRESS` or `terraform untaint ADDRESS`, then plan again with refresh enabled. If no ID was saved, check Discord before retrying and import only the matching forum at a free address. If a saved ID is never readable, first restore access with the original bot. A 404 or missing access alone never proves deletion. Only after independently confirming deletion of this exact forum ID in the original guild for that bot, make a protected state backup, remove only that binding with `tofu state rm ADDRESS` or `terraform state rm ADDRESS`, and review a fresh plan. Never force recreation. While configured, `prevent_destroy` blocks planned destruction. It cannot restore a lost binding. Avoid `-refresh=false`. For a tainted instance, `create_before_destroy` can create another forum before the original is checked.
 - `default_thread_rate_limit_per_user` (Number) Initial slowmode for new threads or posts in seconds (0–21600). Changing this leaves existing threads unchanged.
 - `is_spoiler_channel` (Boolean) Require users to opt in to view the channel (`IS_SPOILER_CHANNEL`). Conflicts with `nsfw = true`. Omit to leave the flag unmanaged.
 - `nsfw` (Boolean) Whether the channel is age-restricted.

@@ -16,6 +16,14 @@ Reads one filtered window of the [guild audit log](https://docs.discord.com/deve
 data "discord_guild_audit_log" "recent" {
   server_id = "123456789012345678"
   limit     = 10
+
+  # Optional. Request entries affecting this object independently of the actor.
+  # The query fails if Discord returns an entry with no matching target.
+  # target_id = "234567890123456789"
+}
+
+output "matching_entry_ids" {
+  value = [for entry in data.discord_guild_audit_log.recent.entries : entry.id]
 }
 ```
 
@@ -33,6 +41,7 @@ data "discord_guild_audit_log" "recent" {
 - `before` (String) Fetch newer-first entries below this entry ID.
 - `include_reasons` (Boolean) Store sensitive, free-form audit reasons in state. Disabled by default.
 - `limit` (Number) Window size, 1–100. Discord defaults to 50.
+- `target_id` (String) Filter by affected object ID. Only the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) defines this query parameter. The read fails if any entry has a different or missing target.
 - `user_id` (String) Filter by acting user or application ID.
 
 ### Read-Only

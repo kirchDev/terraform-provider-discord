@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -33,6 +36,86 @@ func TestGuildChannelSettingsValidation(t *testing.T) {
 		{"media", `"default_auto_archive_duration":42`, "must be one of"},
 	} {
 		assertResourceValidation(t, tc.kind+"_channel", `{"name":"test","server_id":"1",`+tc.fields+"}", tc.want)
+	}
+}
+
+func TestGuildChannelReadIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, problem string
+		r                   fwresource.Resource
+	}{
+		{"text", `,"type":0`, "", NewTextChannelResource()},
+		{"voice", `,"type":2`, "", NewVoiceChannelResource()},
+		{"category", `,"type":4`, "", NewCategoryChannelResource()},
+		{"news", `,"type":5`, "", NewNewsChannelResource()},
+		{"stage", `,"type":13`, "", NewStageChannelResource()},
+		{"missing", "", "missing or invalid channel type", NewTextChannelResource()},
+		{"null", `,"type":null`, "missing or invalid channel type", NewTextChannelResource()},
+		{"negative", `,"type":-2`, "missing or invalid channel type", NewTextChannelResource()},
+		{"missing on voice", "", "missing or invalid channel type", NewVoiceChannelResource()},
+		{"wrong type", `,"type":2`, "has type 2, expected type 0", NewTextChannelResource()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			reply := `{"id":"7","guild_id":"3","name":"general","position":0,"flags":0` + tc.kind + "}"
+			mockResource(t, tc.r, lookupResponse(t, "/channels/7", reply))
+			imported := fwresource.ImportStateResponse{State: resourceState(t, tc.r, "null")}
+			tc.r.(fwresource.ResourceWithImportState).ImportState(ctx, fwresource.ImportStateRequest{ID: "7"}, &imported)
+			if imported.Diagnostics.HasError() {
+				t.Fatal(imported.Diagnostics)
+			}
+			existing := resourceState(t, tc.r, `{"id":"7","server_id":"3","name":"original"}`)
+			for name, prior := range map[string]tfsdk.State{"import": imported.State, "refresh": existing} {
+				resp := fwresource.ReadResponse{State: prior}
+				tc.r.Read(ctx, fwresource.ReadRequest{State: prior}, &resp)
+				if tc.problem != "" {
+					text := fmt.Sprint(resp.Diagnostics.Errors())
+					if !strings.Contains(text, tc.problem) || strings.Contains(text, "general") || !resp.State.Raw.Equal(prior.Raw) {
+						t.Errorf("%s changed state=%v, diagnostics=%v", name, !resp.State.Raw.Equal(prior.Raw), resp.Diagnostics)
+					}
+					continue
+				}
+				var guild, channel types.String
+				if resp.Diagnostics.HasError() || resp.State.GetAttribute(ctx, path.Root("server_id"), &guild).HasError() || guild.ValueString() != "3" ||
+					resp.State.GetAttribute(ctx, path.Root("name"), &channel).HasError() || channel.ValueString() != "general" {
+					t.Errorf("%s failed to read a valid channel: %v", name, resp.Diagnostics)
+				}
+			}
+		})
+	}
+}
+
+func TestTextChannelCreateKeepsIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, post, get string
+		fail            bool
+	}{
+		{"missing then confirmed", "", `,"type":0`, false},
+		{"null then missing", `,"type":null`, "", true},
+		{"confirmed then null", `,"type":0`, `,"type":null`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewTextChannelResource()
+			mockResource(t, r, func(w http.ResponseWriter, q *http.Request) {
+				kind := tc.get
+				switch q.Method + " " + q.URL.RequestURI() {
+				case "POST /guilds/3/channels":
+					kind = tc.post
+					w.WriteHeader(http.StatusCreated)
+				case "GET /channels/7":
+				default:
+					t.Errorf("unexpected request %s %s", q.Method, q.URL)
+				}
+				fmt.Fprintf(w, `{"id":"7","guild_id":"3","name":"general","position":0,"flags":0%s}`, kind)
+			})
+			cfg := resourceState(t, r, `{"server_id":"3","name":"general"}`)
+			resp := fwresource.CreateResponse{State: resourceState(t, r, "null")}
+			r.Create(t.Context(), fwresource.CreateRequest{Config: tfsdk.Config(cfg), Plan: tfsdk.Plan(cfg)}, &resp)
+			var m textChannelResourceModel
+			if resp.State.Get(t.Context(), &m).HasError() || m.ID.ValueString() != "7" || m.ServerID.ValueString() != "3" || resp.Diagnostics.HasError() != tc.fail {
+				t.Fatalf("unexpected create result, ID=%s, guild=%s, diagnostics=%v", m.ID, m.ServerID, resp.Diagnostics)
+			}
+		})
 	}
 }
 

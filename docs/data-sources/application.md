@@ -23,6 +23,18 @@ output "application_flags" {
   value = data.discord_application.this.flags_new
 }
 
+output "eligible_oauth2_scopes" {
+  value = data.discord_application.this.eligible_oauth2_scopes
+}
+
+output "activity_max_participants" {
+  value = data.discord_application.this.max_participants
+}
+
+output "interaction_filter" {
+  value = data.discord_application.this.explicit_content_filter
+}
+
 output "bot_id" {
   value = data.discord_application.this.bot_id
 }
@@ -42,9 +54,11 @@ output "bot_id" {
 - `cover_image_hash` (String) Hash of the default rich presence invite cover image.
 - `custom_install_url` (String) Custom installation URL used by the Add App button.
 - `description` (String) Application description (up to 400 characters).
+- `eligible_oauth2_scopes` (Set of String) OAuth2 scopes the application is eligible to request, as reported by the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions). Eligibility does not grant authorization. Null if unavailable. An empty set means Discord returned no scopes.
 - `event_webhooks_status` (Number) Webhook event delivery status. Discord accepts `1` (disabled) or `2` (enabled) and may report `3` (disabled by Discord).
 - `event_webhooks_types` (Set of String) Subscribed webhook event names, for example `APPLICATION_AUTHORIZED` and `APPLICATION_DEAUTHORIZED`.
 - `event_webhooks_url` (String) Endpoint for [webhook events](https://docs.discord.com/developers/events/webhook-events). Discord validates the endpoint.
+- `explicit_content_filter` (Number) Application setting for interactions, reported by the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) only. `0` inherits the guild filter and `1` always scans interactions. Null if unavailable.
 - `flags` (Number) Legacy numeric application flags (bits 0–30). Use `flags_new` for the full set.
 - `flags_new` (String) Full application flags as a decimal string, including bits above 30.
 - `gateway_guild_members_limited` (Boolean) Whether the limited guild members intent (bit 15) is enabled.
@@ -56,6 +70,7 @@ output "bot_id" {
 - `install_params` (Attributes) Default authorization scopes and requested bot permissions. (see [below for nested schema](#nestedatt--install_params))
 - `integration_types_config` (Attributes Map) Installation settings by context. Key `"0"` denotes guild installs and `"1"` denotes user installs. (see [below for nested schema](#nestedatt--integration_types_config))
 - `interactions_endpoint_url` (String) HTTP endpoint for interactions. Discord must be able to verify the URL before accepting it.
+- `max_participants` (Number) Raw [Activity](https://docs.discord.com/developers/activities/development-guides/assets-and-metadata) participant limit from the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions). Preserves `-1` as returned. Null if unavailable.
 - `name` (String) Application name.
 - `owner_id` (String) Snowflake ID of the application owner.
 - `primary_sku_id` (String) Snowflake ID of the game's primary SKU, if present.

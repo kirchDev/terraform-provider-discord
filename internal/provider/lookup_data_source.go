@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
@@ -23,7 +24,9 @@ type lookupDataSource struct {
 	description string
 	attributes  map[string]schema.Attribute
 	read        func(context.Context, *client.Client, lookupFields) error
-	client      *client.Client
+	// Lookups with partial results can report warnings without losing the other fields.
+	readWithDiagnostics func(context.Context, *client.Client, lookupFields, *diag.Diagnostics) error
+	client              *client.Client
 }
 
 type lookupFields map[string]attr.Value
@@ -57,7 +60,13 @@ func (d *lookupDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 		return
 	}
 	fields := lookupFields(config.Attributes())
-	if err := d.read(ctx, d.client, fields); err != nil {
+	var err error
+	if d.readWithDiagnostics != nil {
+		err = d.readWithDiagnostics(ctx, d.client, fields, &resp.Diagnostics)
+	} else {
+		err = d.read(ctx, d.client, fields)
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Unable to read discord_"+d.name, err.Error())
 		return
 	}

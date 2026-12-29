@@ -13,13 +13,58 @@ Manages a [server-side lobby](https://docs.discord.com/developers/resources/lobb
 ## Example Usage
 
 ```terraform
-# Discord automatically removes this lobby after seven days with no connected clients.
+# A trusted endpoint may receive lobby messages. Keep the default null to
+# leave the URL unmanaged. Removing the argument leaves Discord's value intact.
+variable "lobby_event_url" {
+  type      = string
+  sensitive = true
+  default   = null
+}
+
+# Create with the default null first. Check the lobby ID and application,
+# then supply the trusted URL in a second apply before allowing traffic.
+# If routing must be correct from the start, keep traffic off until verified.
+# Discord can remove an idle, unlinked lobby after seven days.
 resource "discord_lobby" "world" {
-  application_id       = "123456789012345678"
-  idle_timeout_seconds = 604800
+  application_id              = "123456789012345678"
+  idle_timeout_seconds        = 604800
+  override_event_webhooks_url = var.lobby_event_url
   metadata = {
     topic = "World chat"
   }
+
+  # This deliberately blocks dependents for as long as Discord omits the
+  # requested URL on a successful read or reports a different destination.
+  # A matching POST can satisfy it even if the first GET fails. If a
+  # dependent needs a readable lobby, add it in a separate apply after
+  # a successful refresh. Test actual webhook delivery separately.
+  lifecycle {
+    postcondition {
+      condition = var.lobby_event_url == null || (
+        self.override_event_webhooks_url_verified == true &&
+        self.override_event_webhooks_url == var.lobby_event_url
+      )
+      error_message = "Verify the lobby event destination before using the lobby."
+    }
+    # Optional while configured. It cannot prevent expiry or a lost binding.
+    # prevent_destroy = true
+  }
+}
+
+# A failed create can taint the lobby. Discard replacement plans and make a
+# protected state backup. Check its ID, application and settings. Only if the
+# existing lobby was marked in error, run tofu untaint discord_lobby.world
+# or terraform untaint discord_lobby.world and plan again with refresh enabled.
+#
+# If the first read never succeeds, restore access with the original bot.
+# A 404 or missing permission does not prove expiry. Only after independently
+# confirming expiry or deletion of that exact lobby for this bot and
+# application, back up state securely and remove only this binding with
+# tofu state rm discord_lobby.world or terraform state rm discord_lobby.world.
+# Check a fresh plan before applying. Do not force recreation.
+
+output "lobby_event_url_verified" {
+  value = discord_lobby.world.override_event_webhooks_url_verified
 }
 ```
 
@@ -34,9 +79,11 @@ resource "discord_lobby" "world" {
 
 - `idle_timeout_seconds` (Number) Seconds without connected clients before Discord shuts down the lobby, 5 to 604800. A linked channel [prevents automatic deletion](https://discord.com/developers/docs/social-sdk/classdiscordpp_1_1LobbyHandle.html). The API does not return this setting. Omit to stop managing it.
 - `metadata` (Map of String, Sensitive) Lobby metadata, up to 25 entries and 1000 characters in total. Set an empty map to clear or omit to leave unmanaged. Stored in state.
+- `override_event_webhooks_url` (String, Sensitive) Optional destination for this lobby’s [webhook events](https://docs.discord.com/developers/events/webhook-events#lobby-message-create), which can include message content. Use a trusted HTTP or HTTPS URL of at most 512 characters. Only the [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) defines this override. Omit it or set it to null to stop managing the URL without clearing it in Discord. Import leaves it out of state. Protect state and plans when you configure it.
 
 ### Read-Only
 
 - `flags` (Number) Lobby flags, when included by the API.
 - `id` (String) Snowflake ID of the lobby.
 - `linked_channel_id` (String) Guild channel linked by an authorized user, if any.
+- `override_event_webhooks_url_verified` (Boolean) Whether Discord reported the stored URL. Missing or malformed echoes leave the requested or last reported value in state with this flag set to false. A conflicting write fails. The flag is null when unmanaged or after a refresh confirms removal. For critical lobbies, create or import first and verify the ID and application before setting the URL in a second apply. Before allowing traffic, check both this flag and equality with the intended destination. A matching create response can confirm the URL even if the first read fails. Apply any changes that require a readable lobby separately after a successful refresh. Verify delivery separately. A failed create can taint the lobby. Discard replacement plans, make a protected state backup and verify the ID, application, memberships and actual settings in Discord. Only for a verified instance marked in error, run `tofu untaint ADDRESS` or `terraform untaint ADDRESS`, then plan again with refresh enabled. If no ID was saved, check Discord before retrying and import only the matching lobby at a free address. If a saved ID is never readable, first restore access with the original bot. A 404 or missing access alone never proves expiry. Only after independently confirming expiry or deletion of this exact lobby ID for the original bot and application, make a protected state backup, remove only that binding with `tofu state rm ADDRESS` or `terraform state rm ADDRESS`, and review a fresh plan. Never force recreation. While configured, `prevent_destroy` blocks planned destruction. It cannot prevent expiry or a new creation after state loss. Avoid `-refresh=false`. For a tainted instance, `create_before_destroy` can create another lobby before the original is checked.

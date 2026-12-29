@@ -26,6 +26,14 @@ output "invite_role_ids" {
   value = data.discord_invite.main.role_ids
 }
 
+# Either target ID can be null when Discord omits it.
+output "reported_invite_target" {
+  value = {
+    channel_id = data.discord_invite.main.target_channel_id
+    message_id = data.discord_invite.main.target_message_id
+  }
+}
+
 # Include the scheduled event in the invite lookup.
 data "discord_invite" "event" {
   code                     = "abcdef"
@@ -66,6 +74,8 @@ output "event_name" {
 - `metadata_available` (Boolean) Whether Discord returned usage, limits and temporary membership metadata.
 - `role_ids` (Set of String) Snowflake IDs of roles granted on join. Empty when Discord returns no roles.
 - `target_application_id` (String) Snowflake ID of the embedded application to open.
+- `target_channel_id` (String) Target channel ID reported on a guild invite. Separate from `channel_id`. This [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) field is null when absent.
+- `target_message_id` (String) Target message ID reported on a guild invite. This [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) field is null when absent.
 - `target_type` (Number) Invite target, if present. 1 is a stream, 2 is an embedded application and 3 is a role subscription purchase.
 - `target_user_id` (String) Snowflake ID of the user streaming in the voice channel.
 - `temporary` (Boolean) Whether membership is temporary. Defaults to false when metadata is missing.

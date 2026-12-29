@@ -75,7 +75,11 @@ func setChannelFlags(ctx context.Context, c *client.Client, id string, config tf
 	}
 	live, err := readChannel(ctx, c, id)
 	if err != nil {
-		diags.AddError("Unable to read Discord channel flags", err.Error())
+		if body["type"] == channelTypeForum {
+			diags.AddError("Unable to read Discord channel flags", forumRequestError(err))
+		} else {
+			diags.AddError("Unable to read Discord channel flags", err.Error())
+		}
 		return
 	}
 	flags := live.Flags&^mask | value
@@ -91,7 +95,6 @@ func prepareChannelUpdate(ctx context.Context, c *client.Client, req resource.Up
 		// Documented on Create Guild Channel, but not on Modify Channel for news.
 		delete(body, "default_thread_rate_limit_per_user")
 	}
-	delete(body, "type")
 	for _, key := range []string{"position", "bitrate", "user_limit", "video_quality_mode", "default_sort_order", "default_forum_layout", "default_auto_archive_duration", "rate_limit_per_user", "default_thread_rate_limit_per_user"} {
 		if _, ok := body[key]; !ok {
 			continue
@@ -127,6 +130,7 @@ func prepareChannelUpdate(ctx context.Context, c *client.Client, req resource.Up
 		}
 	}
 	setChannelFlags(ctx, c, id, req.Config, body, diags)
+	delete(body, "type")
 }
 
 // Keep the verified snowflake even if a follow-up permission, status or
@@ -153,6 +157,9 @@ func importGuildChannel(ctx context.Context, req resource.ImportStateRequest, re
 func verifyGuildChannel(a *channelAttributes, id, serverID string, kind int) error {
 	if a.ID != id || a.GuildID == nil || *a.GuildID == "" || (serverID != "" && *a.GuildID != serverID) {
 		return fmt.Errorf("channel %s does not match the requested guild channel", id)
+	}
+	if a.Type < 0 {
+		return fmt.Errorf("missing or invalid channel type in Discord response")
 	}
 	if a.Type != kind {
 		return fmt.Errorf("channel %s has type %d, expected type %d. Import it using the resource for its channel type", id, a.Type, kind)

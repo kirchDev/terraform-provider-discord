@@ -21,6 +21,11 @@ output "general_name" {
   value = data.discord_channel.general.name
 }
 
+# A forum or media channel may report a default mode for matching post tags.
+output "tag_matching_mode" {
+  value = data.discord_channel.general.default_tag_setting
+}
+
 output "general_role_overwrites" {
   value = data.discord_channel.general.permissions.role_overwrites
 }
@@ -50,6 +55,7 @@ output "general_role_overwrites" {
 - `default_reaction_emoji_id` (String) Custom emoji ID for the default reaction.
 - `default_reaction_emoji_name` (String) Unicode default reaction.
 - `default_sort_order` (Number) Default post order (0 latest activity, 1 creation date).
+- `default_tag_setting` (String) Post tag matching mode reported by Discord, usually `match_all` or `match_some`. This [v10 OpenAPI](https://github.com/discord/discord-api-spec#spec-conventions) field is null when absent. An invalid response returns null with a warning for the affected channel.
 - `default_thread_rate_limit_per_user` (Number) Initial slowmode for new threads in seconds.
 - `flags` (Number) Raw channel flags.
 - `hide_media_download_options` (Boolean) Whether embedded media download options are hidden.

@@ -14,6 +14,24 @@ resource "discord_forum_channel" "help" {
   default_sort_order   = 0
   default_forum_layout = 1
 
+  # Optional second apply, after checking the new forum ID and guild.
+  # default_tag_setting = "match_some"
+
+  # For critical forums, consider lifecycle { prevent_destroy = true }.
+  # It blocks planned destruction only while configured. A failed create
+  # can still taint the forum. Discard replacement plans and make a
+  # protected state backup. Check the ID, guild and live settings. Only if
+  # the existing forum was marked in error, run tofu untaint
+  # discord_forum_channel.help or terraform untaint discord_forum_channel.help
+  # and plan again with refresh enabled.
+  #
+  # If the first read never succeeds, restore access with the original bot.
+  # A 404 or missing permission does not prove deletion. Only after independently
+  # confirming deletion of that exact forum for this bot and guild, back up
+  # state securely and remove only this binding with tofu state rm
+  # discord_forum_channel.help or terraform state rm discord_forum_channel.help.
+  # Check a fresh plan before applying. Do not force recreation.
+
   # Every post must carry at least one tag, so a discord_forum_post into this
   # forum must set `tags`.
   require_tag = true
