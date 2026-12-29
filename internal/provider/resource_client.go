@@ -5,6 +5,10 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 
 	"github.com/kirchDev/terraform-provider-discord/internal/client"
 )
@@ -23,4 +27,8 @@ func (r *resourceClient) Configure(_ context.Context, req resource.ConfigureRequ
 		return
 	}
 	r.client = c
+}
+
+func resourceID(what string) schema.StringAttribute {
+	return schema.StringAttribute{Required: true, MarkdownDescription: "Snowflake ID of the " + what + ".", Validators: []validator.String{snowflakeValidator{}}, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}}
 }

@@ -150,6 +150,15 @@ func known(v attr.Value) bool { return v != nil && !v.IsNull() && !v.IsUnknown()
 // and AVIF uploads in addition to the generic Discord image formats.
 var emojiMediaTypes = []string{"image/jpeg", "image/jpg", "image/gif", "image/png", "image/webp", "image/avif"}
 
+func validSnowflakes(ids ...string) bool {
+	for _, id := range ids {
+		if !validSnowflake(id) {
+			return false
+		}
+	}
+	return true
+}
+
 // Images are opaque to the provider. Validate the data URI before attempting
 // an upload, without echoing the configured bytes in diagnostics.
 func checkProfileImage(diags *diag.Diagnostics, name string, value types.String) {

@@ -65,12 +65,18 @@ func (p *DiscordProvider) Schema(_ context.Context, _ provider.SchemaRequest, re
 			},
 			"audit_log_reason": schema.StringAttribute{
 				MarkdownDescription: "Reason recorded in the guild audit log (`X-Audit-Log-Reason`) for every change this " +
-					"provider makes. Defaults to `" + defaultAuditLogReason + "`. Set to an empty string to disable. " +
+					"provider makes. Supply plain text up to 512 characters. The provider URL-encodes the UTF-8 header. Defaults to `" + defaultAuditLogReason + "`. Set to an empty string to disable. " +
 					"May also be set via `DISCORD_AUDIT_LOG_REASON`.",
 				Optional: true,
 			},
 		},
 	}
+}
+
+func (p *DiscordProvider) ValidateConfig(ctx context.Context, req provider.ValidateConfigRequest, resp *provider.ValidateConfigResponse) {
+	var reason types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("audit_log_reason"), &reason)...)
+	checkStringLength(&resp.Diagnostics, path.Root("audit_log_reason"), reason, 0, 512)
 }
 
 func (p *DiscordProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
@@ -87,6 +93,16 @@ func (p *DiscordProvider) Configure(ctx context.Context, req provider.ConfigureR
 			"The provider cannot create the Discord API client because the token is unknown. "+
 				"Set the value statically in the configuration or via the DISCORD_TOKEN environment variable.",
 		)
+		return
+	}
+
+	if config.Endpoint.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(path.Root("endpoint"), "Unknown Discord endpoint", "Set a known API endpoint before configuring the client.")
+	}
+	if config.AuditLogReason.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(path.Root("audit_log_reason"), "Unknown Discord audit log reason", "Set a known audit log reason before configuring the client.")
+	}
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
@@ -120,6 +136,10 @@ func (p *DiscordProvider) Configure(ctx context.Context, req provider.ConfigureR
 		reason = config.AuditLogReason.ValueString()
 	}
 
+	checkStringLength(&resp.Diagnostics, path.Root("audit_log_reason"), types.StringValue(reason), 0, 512)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	c := client.New(endpoint, token, reason)
 	resp.DataSourceData = c
 	resp.ResourceData = c

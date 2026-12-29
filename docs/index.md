@@ -35,6 +35,6 @@ provider "discord" {
 
 ### Optional
 
-- `audit_log_reason` (String) Reason recorded in the guild audit log (`X-Audit-Log-Reason`) for every change this provider makes. Defaults to `Managed by OpenTofu (terraform-provider-discord)`. Set to an empty string to disable. May also be set via `DISCORD_AUDIT_LOG_REASON`.
+- `audit_log_reason` (String) Reason recorded in the guild audit log (`X-Audit-Log-Reason`) for every change this provider makes. Supply plain text up to 512 characters. The provider URL-encodes the UTF-8 header. Defaults to `Managed by OpenTofu (terraform-provider-discord)`. Set to an empty string to disable. May also be set via `DISCORD_AUDIT_LOG_REASON`.
 - `endpoint` (String) Base URL of the Discord REST API. Defaults to `https://discord.com/api/v10`. May also be set via `DISCORD_ENDPOINT` (mainly for testing).
 - `token` (String, Sensitive) Discord bot token. The provider authenticates as `Bot <token>`. May also be set via the `DISCORD_TOKEN` environment variable.
