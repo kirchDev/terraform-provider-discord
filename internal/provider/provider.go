@@ -243,6 +243,7 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		// Threads and posts
 		NewActiveThreadsDataSource,
 		NewArchivedThreadsDataSource,
+		NewThreadSearchDataSource,
 		NewThreadMemberDataSource,
 		NewThreadMembersDataSource,
 
@@ -257,6 +258,7 @@ func (p *DiscordProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewMessageDataSource,
 		NewMessagesDataSource,
 		NewChannelPinsDataSource,
+		NewGuildMessageSearchDataSource,
 		NewMessageReactionUsersDataSource,
 		NewPollAnswerVotersDataSource,
 
