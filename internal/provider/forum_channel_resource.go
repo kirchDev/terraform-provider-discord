@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -14,7 +13,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -198,11 +196,12 @@ func (r *forumChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 			"default_reaction_emoji_id":   schema.StringAttribute{MarkdownDescription: "Snowflake ID of the default reaction emoji (custom emoji).", Optional: true},
 			"default_reaction_emoji_name": schema.StringAttribute{MarkdownDescription: "Unicode emoji used as the default reaction.", Optional: true},
 			"available_tags": schema.ListNestedAttribute{
-				MarkdownDescription: "Up to 20 tags that can be applied to posts in this channel. To remove all tags, configure an empty list. Each tag carries a caller-chosen `key` that identifies it across applies.",
-				Optional:            true,
-				Computed:            true,
-				Validators:          []validator.List{uniqueNestedKey("tag")},
-				PlanModifiers:       []planmodifier.List{listplanmodifier.UseStateForUnknown(), forumTagIdentity()},
+				MarkdownDescription: "Up to 20 tags that can be applied to posts in this channel. Omit or set to `null` to read Discord's tags without managing them. " +
+					"Configure an empty list (`[]`) to remove all tags. Each tag carries a caller-chosen `key` that identifies it across applies.",
+				Optional:      true,
+				Computed:      true,
+				Validators:    []validator.List{uniqueNestedKey("tag")},
+				PlanModifiers: []planmodifier.List{forumTagIdentity()},
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"key": schema.StringAttribute{
@@ -223,7 +222,7 @@ func (r *forumChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 			},
 			"default_thread_rate_limit_per_user": threadSlowmodeAttribute(),
 			"sync_perms_with_category": schema.BoolAttribute{
-				MarkdownDescription: "When true, the channel's permission overwrites are synced to its parent category on create/update.",
+				MarkdownDescription: categorySyncDescription,
 				Optional:            true,
 				Computed:            true,
 				Default:             booldefault.StaticBool(false),
@@ -310,9 +309,10 @@ func (r *forumChannelResource) setDefaultTagSetting(ctx context.Context, config 
 	if state != nil {
 		diags.Append(state.GetAttribute(ctx, p, &prior)...)
 		// With lifecycle.ignore_changes the plan keeps the prior value
-		// even though configuration contains a different setting.
+		// even though configuration contains a different setting. It is not
+		// sent, but the check before the write still covers it.
 		if known(setting) && !setting.Equal(prior) && forum.DefaultTagSetting.Equal(prior) {
-			return types.StringNull()
+			return prior
 		}
 	}
 	validateDefaultTagSetting(setting, diags)
@@ -400,7 +400,7 @@ func (r *forumChannelResource) Create(ctx context.Context, req resource.CreateRe
 	if r.kind == channelTypeMedia {
 		delete(body, "nsfw")
 	}
-	setChannelFlags(ctx, r.client, "", req.Config, body, &resp.Diagnostics)
+	setChannelCreateFlags(ctx, req, body, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
 		return
 	}
@@ -429,11 +429,14 @@ func (r *forumChannelResource) Create(ctx context.Context, req resource.CreateRe
 			resp.Diagnostics.AddWarning("New forum not yet verified", forumReadRecovery)
 			return
 		}
-		if resp.Diagnostics.HasError() || !sync {
+		if !sync {
 			return
 		}
-		if plan.Category.ValueString() != category {
+		if !resp.Diagnostics.HasError() && plan.Category.ValueString() != category {
 			resp.Diagnostics.AddError("Unexpected forum category", "The new forum does not belong to the requested category. Its permissions were left unchanged.")
+		}
+		if resp.Diagnostics.HasError() {
+			categorySyncSkipped(ctx, &resp.State, &resp.Diagnostics)
 			return
 		}
 	}
@@ -448,8 +451,8 @@ func (r *forumChannelResource) Create(ctx context.Context, req resource.CreateRe
 	}
 
 	if sync {
-		if err := syncPermsWithCategory(ctx, r.client, created.ID, category); err != nil {
-			resp.Diagnostics.AddError("Unable to sync channel permissions with category", r.requestError(err))
+		if err := syncPermsWithCategory(ctx, r.client, created.ID, category, plan.ServerID.ValueString()); err != nil {
+			categorySyncFailed(ctx, &resp.State, &resp.Diagnostics, err)
 			return
 		}
 	}
@@ -486,60 +489,78 @@ func (r *forumChannelResource) Update(ctx context.Context, req resource.UpdateRe
 	plan := model.fields()
 	resp.Diagnostics.Append(checkForumRead(req.Private.GetKey(ctx, forumPendingRead))...)
 	resp.Diagnostics.Append(req.Plan.Get(ctx, model)...)
+	live := r.model()
+	resp.Diagnostics.Append(req.State.Get(ctx, live)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	id, guild := plan.ID.ValueString(), plan.ServerID.ValueString()
+	m := live.fields()
+	if !validSnowflakes(id, guild) || !plan.ID.Equal(m.ID) || !plan.ServerID.Equal(m.ServerID) {
+		resp.Diagnostics.AddError("Unexpected channel identity", "The plan and state must identify the same channel and guild. No update was sent.")
+		return
+	}
+	priorTags := m.AvailableTags
 
 	body := r.body(ctx, model, &resp.Diagnostics)
 	setting := r.setDefaultTagSetting(ctx, req.Config, &req.State, model, body, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
+	// Permissions, tags, flags and the category are all checked against
+	// the same GET, including when a saved plan is applied.
+	current := prepareChannelOverwrites(ctx, r.client, req, resp, body, plan.Permissions)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	id, guild := plan.ID.ValueString(), plan.ServerID.ValueString()
+	current, err := r.readUpdateInto(ctx, live, current)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to verify Discord channel before update", forumRequestError(err))
+		return
+	}
+	preparePostChannelTags(ctx, req, resp, plan.AvailableTags, priorTags, live, current.AvailableTags != nil, body)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	var changed postChannelWrite
 	var result any
-	if r.kind == channelTypeForum {
-		var live forumChannelResourceModel
-		resp.Diagnostics.Append(req.State.Get(ctx, &live)...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		if !validSnowflakes(id, guild) || !plan.ID.Equal(live.ID) || !plan.ServerID.Equal(live.ServerID) {
-			resp.Diagnostics.AddError("Unexpected forum identity", "The plan and state must identify the same forum and guild.")
-			return
-		}
-		reported, err := r.readInto(ctx, &live)
-		if err != nil {
-			resp.Diagnostics.AddError("Unable to verify Discord forum before update", r.requestError(err))
-			return
-		}
-		if _, changing := body["default_tag_setting"]; !changing && known(setting) && reported && !setting.Equal(live.DefaultTagSetting) {
-			resp.Diagnostics.Append(resp.State.Set(ctx, &live)...)
+	if forum, ok := live.(*forumChannelResourceModel); ok {
+		if _, changing := body["default_tag_setting"]; !changing && known(setting) && len(current.DefaultTagSetting) > 0 && !setting.Equal(forum.DefaultTagSetting) {
+			resp.Diagnostics.Append(resp.State.Set(ctx, live)...)
 			resp.Diagnostics.AddError("Unconfirmed forum tag setting", "The default changed since planning. Refresh and review a new plan. No update was sent.")
 			return
 		}
 		result = &changed
 	}
-	prepareChannelUpdate(ctx, r.client, req, id, body, &resp.Diagnostics)
+	prepareChannelUpdate(ctx, r.client, req, id, body, current, &resp.Diagnostics)
+	if plan.AvailableTags.IsUnknown() {
+		// Unmanaged tags may change after planning. Only the readback needs
+		// the previous list to recover local keys by Discord ID.
+		plan.AvailableTags = priorTags
+	}
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.client.Write(ctx, "PATCH", channelPath(id), body, result); err != nil {
-		resp.Diagnostics.AddError("Unable to update Discord forum or media channel", r.requestError(err))
-		return
+	if len(body) != 0 {
+		if err := r.client.Write(ctx, "PATCH", channelPath(id), body, result); err != nil {
+			resp.Diagnostics.AddError("Unable to update Discord forum or media channel", r.requestError(err))
+			channelEditFailed(ctx, err, plan.SyncPermsWithCategory, plan.Category, &resp.State, &resp.Diagnostics)
+			return
+		}
 	}
 	if changed.ID != "" && changed.ID != id || changed.GuildID != nil && *changed.GuildID != guild || changed.Type != nil && *changed.Type != r.kind {
 		resp.Diagnostics.AddError("Unexpected forum response", "The update returned a different channel, guild or channel type. No further changes were sent.")
+		if plan.SyncPermsWithCategory.ValueBool() && plan.Category.ValueString() != "" {
+			categorySyncSkipped(ctx, &resp.State, &resp.Diagnostics)
+		}
 		return
 	}
 	if plan.SyncPermsWithCategory.ValueBool() && !plan.Category.IsNull() {
-		if err := syncPermsWithCategory(ctx, r.client, plan.ID.ValueString(), plan.Category.ValueString()); err != nil {
-			resp.Diagnostics.AddError("Unable to sync channel permissions with category", r.requestError(err))
+		if err := syncPermsWithCategory(ctx, r.client, plan.ID.ValueString(), plan.Category.ValueString(), plan.ServerID.ValueString()); err != nil {
+			categorySyncFailed(ctx, &resp.State, &resp.Diagnostics, err)
 			return
 		}
 	}
 
 	r.readApplied(ctx, model, setting, changed.DefaultTagSetting, &resp.State, &resp.Diagnostics)
+	keepPlannedPosition(ctx, req, resp)
 }
 
 func (r *forumChannelResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -572,60 +593,63 @@ func (r *forumChannelResource) ImportState(ctx context.Context, req resource.Imp
 	importGuildChannel(ctx, req, resp)
 }
 
-func (r *forumChannelResource) readInto(ctx context.Context, model postChannelModel) (bool, error) {
+func (r *forumChannelResource) readInto(ctx context.Context, model postChannelModel) (*channelUpdateRead, error) {
+	return r.readUpdateInto(ctx, model, nil)
+}
+
+func (r *forumChannelResource) readUpdateInto(ctx context.Context, model postChannelModel, a *channelUpdateRead) (*channelUpdateRead, error) {
 	m := model.fields()
-	var a struct {
-		channelAttributes
-		DefaultTagSetting json.RawMessage `json:"default_tag_setting"`
-	}
 	importing := r.kind == channelTypeForum && m.ServerID.IsNull()
-	if importing {
-		// A missing or null type must not suggest a text channel (type 0).
-		a.Type = -1
-	}
-	if err := r.client.Get(ctx, channelPath(m.ID.ValueString()), &a); err != nil {
-		return false, err
+	if a == nil {
+		var err error
+		if a, err = readChannelUpdate(ctx, r.client, m.ID.ValueString()); err != nil {
+			return nil, err
+		}
 	}
 	if err := verifyGuildChannel(&a.channelAttributes, m.ID.ValueString(), m.ServerID.ValueString(), r.kind); err != nil {
 		if r.kind == channelTypeForum {
 			if importing && a.Type >= 0 && a.Type != r.kind && a.ID == m.ID.ValueString() &&
 				a.GuildID != nil && validSnowflakes(a.ID, *a.GuildID) {
 				// The type mismatch contains only the verified ID and numeric types.
-				return false, forumReadProblem(err.Error())
+				return nil, forumReadProblem(err.Error())
 			}
-			return false, forumReadProblem("channel ID, type or guild does not match the requested forum")
+			return nil, forumReadProblem("channel ID, type or guild does not match the requested forum")
 		}
-		return false, err
+		return nil, err
+	}
+	if !validSnowflakes(a.ID, *a.GuildID) || a.Name == nil || *a.Name == "" {
+		return nil, forumReadProblem("incomplete forum identity or name")
+	}
+	if a.AvailableTags == nil && len(m.AvailableTags.Elements()) != 0 {
+		return nil, forumReadProblem("Discord omitted available_tags. Refresh and review a new plan before changing the channel")
+	}
+	ids := make(map[string]bool, len(a.AvailableTags))
+	for _, tag := range a.AvailableTags {
+		if !validSnowflake(tag.ID) || ids[tag.ID] || tag.Name == "" {
+			return nil, forumReadProblem("incomplete or duplicate forum tag")
+		}
+		ids[tag.ID] = true
 	}
 	if forum, ok := model.(*forumChannelResourceModel); ok {
-		if !validSnowflakes(a.ID, *a.GuildID) || a.Name == nil || *a.Name == "" {
-			return false, forumReadProblem("incomplete forum identity or name")
-		}
-		ids := make(map[string]bool, len(a.AvailableTags))
-		for _, tag := range a.AvailableTags {
-			if !validSnowflake(tag.ID) || ids[tag.ID] || tag.Name == "" {
-				return false, forumReadProblem("incomplete or duplicate forum tag")
-			}
-			ids[tag.ID] = true
-		}
 		mode, err := decodeTagSetting(a.DefaultTagSetting)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		forum.DefaultTagSetting = mode
 	}
 	err := applyPostChannel(ctx, model, &a.channelAttributes)
 	if err != nil && r.kind == channelTypeForum {
-		return false, forumReadProblem("could not read the forum tags or permission overwrites into state")
+		return nil, forumReadProblem("could not read the forum tags or permission overwrites into state")
 	}
-	return len(a.DefaultTagSetting) > 0, err
+	return a, err
 }
 
 func applyPostChannel(ctx context.Context, model postChannelModel, a *channelAttributes) error {
 	m := model.fields()
 	m.ServerID = types.StringValue(*a.GuildID)
-	m.Flags = types.Int64Value(a.Flags)
-	m.IsSpoilerChannel = types.BoolValue(a.Flags&channelFlagSpoiler != 0)
+	flags := max(a.Flags, 0) // -1 marks a missing value.
+	m.Flags = types.Int64Value(flags)
+	m.IsSpoilerChannel = types.BoolValue(flags&channelFlagSpoiler != 0)
 	m.RateLimitPerUser = types.Int64Value(a.RateLimitPerUser)
 	m.DefaultAutoArchiveDuration = types.Int64Value(a.DefaultAutoArchiveDuration)
 	m.Name = types.StringPointerValue(a.Name)
@@ -642,10 +666,10 @@ func applyPostChannel(ctx context.Context, model postChannelModel, a *channelAtt
 	case *forumChannelResourceModel:
 		dest.DefaultForumLayout = types.Int64Value(a.DefaultForumLayout)
 	case *mediaChannelResourceModel:
-		dest.HideMediaDownloadOptions = types.BoolValue(a.Flags&channelFlagHideMediaDownloads != 0)
+		dest.HideMediaDownloadOptions = types.BoolValue(flags&channelFlagHideMediaDownloads != 0)
 	}
 	m.DefaultThreadRateLimitPerUser = types.Int64Value(a.DefaultThreadRateLimitPerUser)
-	m.RequireTag = types.BoolValue(a.Flags&forumChannelFlagRequireTag != 0)
+	m.RequireTag = types.BoolValue(flags&forumChannelFlagRequireTag != 0)
 	if a.DefaultReactionEmoji != nil {
 		m.DefaultReactionEmojiID = types.StringPointerValue(a.DefaultReactionEmoji.EmojiID)
 		m.DefaultReactionEmojiName = types.StringPointerValue(a.DefaultReactionEmoji.EmojiName)

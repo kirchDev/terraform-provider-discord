@@ -119,7 +119,7 @@ func (r *voiceChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 				Default:             booldefault.StaticBool(false),
 			},
 			"sync_perms_with_category": schema.BoolAttribute{
-				MarkdownDescription: "When true, the channel's permission overwrites are synced to its parent category on create/update. Conflicts with explicit `discord_channel_permission` overwrites on the same channel.",
+				MarkdownDescription: categorySyncDescription,
 				Optional:            true,
 				Computed:            true,
 				Default:             booldefault.StaticBool(false),
@@ -185,33 +185,33 @@ func (r *voiceChannelResource) Create(ctx context.Context, req resource.CreateRe
 	}
 
 	body := r.body(&plan)
-	setChannelFlags(ctx, r.client, "", req.Config, body, &resp.Diagnostics)
+	setChannelCreateFlags(ctx, req, body, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
 		return
 	}
-	var created channelAttributes
-	if err := r.client.Write(ctx, "POST", guildChannelsPath(plan.ServerID.ValueString()), body, &created); err != nil {
+	created, typeReported, err := createGuildChannel(ctx, r.client, plan.ServerID.ValueString(), body)
+	if err != nil {
 		resp.Diagnostics.AddError("Unable to create Discord voice channel", err.Error())
 		return
 	}
-	if !rememberChannel(ctx, resp, created, plan.ServerID, channelTypeVoice) {
+	if !rememberConfirmedChannel(ctx, r.client, resp, created, typeReported, plan.ServerID, channelTypeVoice) {
 		return
 	}
 	plan.ID = types.StringValue(created.ID)
 
 	if plan.SyncPermsWithCategory.ValueBool() && !plan.Category.IsNull() {
-		if err := syncPermsWithCategory(ctx, r.client, created.ID, plan.Category.ValueString()); err != nil {
-			resp.Diagnostics.AddError("Unable to sync channel permissions with category", err.Error())
+		if err := syncPermsWithCategory(ctx, r.client, created.ID, plan.Category.ValueString(), plan.ServerID.ValueString()); err != nil {
+			categorySyncFailed(ctx, &resp.State, &resp.Diagnostics, err)
 			return
 		}
 	}
 
 	if err := r.setStatus(ctx, plan, types.StringNull()); err != nil {
-		resp.Diagnostics.AddError("Unable to set voice channel status", err.Error())
+		resp.Diagnostics.AddError("Unable to set voice channel status", voiceStatusCreateError(err))
 		return
 	}
 	if err := r.readInto(ctx, &plan); err != nil {
-		resp.Diagnostics.AddError("Unable to read channel after create", err.Error())
+		resp.Diagnostics.AddError("Unable to read channel after create", channelReadAfterCreateError(err))
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -246,23 +246,32 @@ func (r *voiceChannelResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if !onlyVoiceStatusChanged(prior, plan) {
-		body := r.body(&plan)
-		prepareChannelUpdate(ctx, r.client, req, plan.ID.ValueString(), body, &resp.Diagnostics)
-		if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
+	body := r.body(&plan)
+	if onlyVoiceStatusChanged(prior, plan) {
+		// The separate status PUT must also wait for any flag checks.
+		setChannelUpdateFlags(ctx, r.client, req, plan.ID.ValueString(), body, nil, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
 			return
 		}
-		if err := r.client.Write(ctx, "PATCH", channelPath(plan.ID.ValueString()), body, nil); err != nil {
-			resp.Diagnostics.AddError("Unable to update Discord voice channel", err.Error())
+	} else {
+		current := prepareChannelOverwrites(ctx, r.client, req, resp, body, plan.Permissions)
+		prepareChannelUpdate(ctx, r.client, req, plan.ID.ValueString(), body, current, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
 			return
 		}
-		if plan.SyncPermsWithCategory.ValueBool() && !plan.Category.IsNull() {
-			if err := syncPermsWithCategory(ctx, r.client, plan.ID.ValueString(), plan.Category.ValueString()); err != nil {
-				resp.Diagnostics.AddError("Unable to sync channel permissions with category", err.Error())
+		if len(body) != 0 {
+			if err := r.client.Write(ctx, "PATCH", channelPath(plan.ID.ValueString()), body, nil); err != nil {
+				resp.Diagnostics.AddError("Unable to update Discord voice channel", err.Error())
+				channelEditFailed(ctx, err, plan.SyncPermsWithCategory, plan.Category, &resp.State, &resp.Diagnostics)
 				return
 			}
 		}
-
+		if plan.SyncPermsWithCategory.ValueBool() && !plan.Category.IsNull() {
+			if err := syncPermsWithCategory(ctx, r.client, plan.ID.ValueString(), plan.Category.ValueString(), plan.ServerID.ValueString()); err != nil {
+				categorySyncFailed(ctx, &resp.State, &resp.Diagnostics, err)
+				return
+			}
+		}
 	}
 	if err := r.setStatus(ctx, plan, prior.Status); err != nil {
 		resp.Diagnostics.AddError("Unable to update voice channel status", err.Error())
@@ -273,6 +282,7 @@ func (r *voiceChannelResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	keepPlannedPosition(ctx, req, resp)
 }
 
 func (r *voiceChannelResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -333,4 +343,12 @@ func (r *voiceChannelResource) setStatus(ctx context.Context, m voiceChannelReso
 		return nil
 	}
 	return r.client.Write(ctx, "PUT", channelPath(m.ID.ValueString())+"/voice-status", map[string]any{"status": nullableText(m.Status)}, nil)
+}
+
+func voiceStatusCreateError(err error) string {
+	detail := "Could not confirm the voice channel status."
+	if status := channelCreateHTTPStatus(err); status != "" {
+		detail = "Discord returned " + status + " when setting the voice channel status."
+	}
+	return detail + " The channel ID was saved. Check the current voice status and bot permissions in Discord."
 }

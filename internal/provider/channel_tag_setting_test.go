@@ -692,10 +692,7 @@ func TestChannelTagSettingFlagError(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
-		if reads.Add(1) == 1 {
-			fmt.Fprint(w, `{"id":"8","guild_id":"3","type":15,"name":"posts","flags":0}`)
-			return
-		}
+		reads.Add(1)
 		http.Error(w, `{"code":50013,"message":"private-flags"}`, http.StatusForbidden)
 	})
 	prior := resourceState(t, r, `{"id":"8","server_id":"3","name":"posts","require_tag":false}`)
@@ -703,8 +700,8 @@ func TestChannelTagSettingFlagError(t *testing.T) {
 	resp := fwresource.UpdateResponse{State: prior}
 	r.Update(t.Context(), fwresource.UpdateRequest{Config: tfsdk.Config(plan), Plan: tfsdk.Plan(plan), State: prior}, &resp)
 	message := fmt.Sprint(resp.Diagnostics)
-	if reads.Load() != 2 || !resp.Diagnostics.HasError() || !strings.Contains(message, "50013") || strings.Contains(message, "private-flags") || !resp.State.Raw.Equal(prior.Raw) {
-		t.Fatal("a separate flags read must retain the code and protect error details")
+	if reads.Load() != 1 || !resp.Diagnostics.HasError() || !strings.Contains(message, "50013") || strings.Contains(message, "private-flags") || !resp.State.Raw.Equal(prior.Raw) {
+		t.Fatal("the shared preflight must retain the code and protect error details")
 	}
 }
 

@@ -114,7 +114,7 @@ func (r *textChannelResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Validators:          []validator.Int64{int64OneOf(60, 1440, 4320, 10080)},
 			},
 			"sync_perms_with_category": schema.BoolAttribute{
-				MarkdownDescription: "When true, the channel's permission overwrites are synced to its parent category on create/update. Conflicts with explicit `discord_channel_permission` overwrites on the same channel.",
+				MarkdownDescription: categorySyncDescription,
 				Optional:            true,
 				Computed:            true,
 				Default:             booldefault.StaticBool(false),
@@ -177,12 +177,12 @@ func (r *textChannelResource) Create(ctx context.Context, req resource.CreateReq
 	}
 
 	body := r.body(&plan)
-	setChannelFlags(ctx, r.client, "", req.Config, body, &resp.Diagnostics)
+	setChannelCreateFlags(ctx, req, body, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
 		return
 	}
-	var created channelAttributes
-	if err := r.client.Write(ctx, "POST", guildChannelsPath(plan.ServerID.ValueString()), body, &created); err != nil {
+	created, typeReported, err := createGuildChannel(ctx, r.client, plan.ServerID.ValueString(), body)
+	if err != nil {
 		resp.Diagnostics.AddError("Unable to create Discord text channel", err.Error())
 		return
 	}
@@ -191,15 +191,21 @@ func (r *textChannelResource) Create(ctx context.Context, req resource.CreateReq
 	}
 	plan.ID = types.StringValue(created.ID)
 
-	if plan.SyncPermsWithCategory.ValueBool() && !plan.Category.IsNull() {
-		if err := syncPermsWithCategory(ctx, r.client, created.ID, plan.Category.ValueString()); err != nil {
-			resp.Diagnostics.AddError("Unable to sync channel permissions with category", err.Error())
+	if category := plan.Category.ValueString(); plan.SyncPermsWithCategory.ValueBool() && category != "" {
+		if !typeReported {
+			if _, detail := confirmCreatedChannel(ctx, r.client, created.ID, plan.ServerID.ValueString(), channelTypeText); detail != "" {
+				resp.Diagnostics.AddError("Unable to verify Discord text channel before syncing permissions", detail+" The channel ID was saved. Permissions were not synced.")
+				return
+			}
+		}
+		if err := syncPermsWithCategory(ctx, r.client, created.ID, category, plan.ServerID.ValueString()); err != nil {
+			categorySyncFailed(ctx, &resp.State, &resp.Diagnostics, err)
 			return
 		}
 	}
 
 	if err := r.readInto(ctx, &plan); err != nil {
-		resp.Diagnostics.AddError("Unable to read channel after create", err.Error())
+		resp.Diagnostics.AddError("Unable to read channel after create", channelReadAfterCreateError(err))
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -230,17 +236,21 @@ func (r *textChannelResource) Update(ctx context.Context, req resource.UpdateReq
 	}
 
 	body := r.body(&plan)
-	prepareChannelUpdate(ctx, r.client, req, plan.ID.ValueString(), body, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
+	current := prepareChannelOverwrites(ctx, r.client, req, resp, body, plan.Permissions)
+	prepareChannelUpdate(ctx, r.client, req, plan.ID.ValueString(), body, current, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.client.Write(ctx, "PATCH", channelPath(plan.ID.ValueString()), body, nil); err != nil {
-		resp.Diagnostics.AddError("Unable to update Discord text channel", err.Error())
-		return
+	if len(body) != 0 {
+		if err := r.client.Write(ctx, "PATCH", channelPath(plan.ID.ValueString()), body, nil); err != nil {
+			resp.Diagnostics.AddError("Unable to update Discord text channel", err.Error())
+			channelEditFailed(ctx, err, plan.SyncPermsWithCategory, plan.Category, &resp.State, &resp.Diagnostics)
+			return
+		}
 	}
 	if plan.SyncPermsWithCategory.ValueBool() && !plan.Category.IsNull() {
-		if err := syncPermsWithCategory(ctx, r.client, plan.ID.ValueString(), plan.Category.ValueString()); err != nil {
-			resp.Diagnostics.AddError("Unable to sync channel permissions with category", err.Error())
+		if err := syncPermsWithCategory(ctx, r.client, plan.ID.ValueString(), plan.Category.ValueString(), plan.ServerID.ValueString()); err != nil {
+			categorySyncFailed(ctx, &resp.State, &resp.Diagnostics, err)
 			return
 		}
 	}
@@ -250,6 +260,7 @@ func (r *textChannelResource) Update(ctx context.Context, req resource.UpdateReq
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	keepPlannedPosition(ctx, req, resp)
 }
 
 func (r *textChannelResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

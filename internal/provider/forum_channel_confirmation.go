@@ -46,6 +46,38 @@ func checkForumRead(pending []byte, d diag.Diagnostics) diag.Diagnostics {
 
 func (r *forumChannelResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	resp.Diagnostics.Append(checkForumRead(req.Private.GetKey(ctx, forumPendingRead))...)
+	if resp.Diagnostics.HasError() || req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || req.Plan.Raw.Equal(req.State.Raw) {
+		return
+	}
+
+	// With unmanaged tags, the CLI can propose null for a non-empty list.
+	// The framework then marks unrelated computed values unknown. Keep them
+	// unknown on real edits: changing require_tag, for example, changes flags.
+	if req.Config.Raw.IsNull() || !req.Config.Raw.IsFullyKnown() {
+		return
+	}
+	var config, plan, state types.Object
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	configured, previous := config.Attributes(), state.Attributes()
+	if !configured["available_tags"].IsNull() || len(previous["available_tags"].(types.List).Elements()) == 0 {
+		return
+	}
+
+	attributes := req.Plan.Schema.GetAttributes()
+	for name, next := range plan.Attributes() {
+		if next.IsUnknown() && configured[name].IsNull() && attributes[name].IsComputed() {
+			continue
+		}
+		if !next.Equal(previous[name]) {
+			return
+		}
+	}
+	resp.Plan.Raw = req.State.Raw.Copy()
 }
 
 func (r *forumChannelResource) missing(err error, id string) bool {
@@ -97,8 +129,16 @@ func forumRequestError(err error) string {
 		}
 		return "Could not confirm the Discord response. Check the forum in Discord before retrying."
 	}
-	// Keep the client's advice on ambiguous writes, but never copy the
-	// response body or an unverified route into a diagnostic.
+	return channelAPIError(api)
+}
+
+func channelAPIError(api *client.APIError) string {
+	safe := sanitizedChannelAPIError(api)
+	return safe.Error()
+}
+
+// Never copy the response body or an unverified route into a diagnostic.
+func sanitizedChannelAPIError(api *client.APIError) client.APIError {
 	safe := *api
 	switch safe.Method {
 	case http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete:
@@ -125,7 +165,7 @@ func forumRequestError(err error) string {
 	default:
 		safe.Body = "Discord response body omitted"
 	}
-	return safe.Error()
+	return safe
 }
 
 // Discord's 50035 errors use nested objects keyed by field and array index.
@@ -186,7 +226,8 @@ func forumFormFields(body string) []string {
 // Return visibility separately from diagnostics. A confirmed channel can
 // still have the wrong setting, which must fail the write with its real value.
 func (r *forumChannelResource) readApplied(ctx context.Context, model postChannelModel, setting types.String, echo json.RawMessage, state *tfsdk.State, d *diag.Diagnostics) bool {
-	reported, err := r.readInto(ctx, model)
+	current, err := r.readInto(ctx, model)
+	reported := current != nil && len(current.DefaultTagSetting) > 0
 	if err != nil {
 		d.AddError("Unable to read forum or media channel after write", r.requestError(err))
 	} else {

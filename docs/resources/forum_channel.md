@@ -79,7 +79,7 @@ resource "discord_forum_channel" "help" {
 
 ### Optional
 
-- `available_tags` (Attributes List) Up to 20 tags that can be applied to posts in this channel. To remove all tags, configure an empty list. Each tag carries a caller-chosen `key` that identifies it across applies. (see [below for nested schema](#nestedatt--available_tags))
+- `available_tags` (Attributes List) Up to 20 tags that can be applied to posts in this channel. Omit or set to `null` to read Discord's tags without managing them. Configure an empty list (`[]`) to remove all tags. Each tag carries a caller-chosen `key` that identifies it across applies. (see [below for nested schema](#nestedatt--available_tags))
 - `category` (String) Snowflake ID of the parent category.
 - `default_auto_archive_duration` (Number) Default minutes of inactivity before posts are archived (60, 1440, 4320 or 10080).
 - `default_forum_layout` (Number) Default layout (`0` not set, `1` list, `2` gallery).
@@ -90,11 +90,11 @@ resource "discord_forum_channel" "help" {
 - `default_thread_rate_limit_per_user` (Number) Initial slowmode for new threads or posts in seconds (0–21600). Changing this leaves existing threads unchanged.
 - `is_spoiler_channel` (Boolean) Require users to opt in to view the channel (`IS_SPOILER_CHANNEL`). Conflicts with `nsfw = true`. Omit to leave the flag unmanaged.
 - `nsfw` (Boolean) Whether the channel is age-restricted.
-- `permissions` (Attributes) The channel's permission overwrites, exhaustively: when set, any live overwrite not declared here is removed on apply and reported as drift on plan. Omit to leave overwrites unmanaged. Neutral overwrites (no allow or deny) can't be declared, so any that exist live are removed on apply. Don't combine with `discord_channel_permission` on the same channel. Unlike `discord_channel_permission`, `allow`/`deny` here are sets of permission keys; use `allow_bits`/`deny_bits` for decimal strings. (see [below for nested schema](#nestedatt--permissions))
+- `permissions` (Attributes) Omit `permissions` to leave overwrites unmanaged. Setting it takes over the entire list, including on an imported channel. The first plan does not show the existing overwrites it will remove, and changes since planning are only detected on later updates. Inspect the channel first, for example with the `discord_channel` data source, and declare every overwrite you want to keep. A planned replacement removes every undeclared overwrite, including neutral entries (no allow or deny), which cannot be declared. Set `permissions = {}` to clear all overwrites. Unrelated edits omit the list. If managed overwrites change after planning, review a fresh plan before applying. Do not combine with `discord_channel_permission` on the same channel. Use `allow` and `deny` for sets of permission keys or `allow_bits` and `deny_bits` for decimal strings. (see [below for nested schema](#nestedatt--permissions))
 - `position` (Number) Sorting position of the channel.
 - `rate_limit_per_user` (Number) Seconds between messages or new posts by the same user (0–21600). Set to 0 to disable slowmode.
 - `require_tag` (Boolean) Require at least one tag when creating a post (`REQUIRE_TAG`). Leave unset to keep Discord's value. When enabled, `discord_forum_post` must include at least one tag.
-- `sync_perms_with_category` (Boolean) When true, the channel's permission overwrites are synced to its parent category on create/update.
+- `sync_perms_with_category` (Boolean) On create or update, `true` replaces all channel permission overwrites with the current parent category's list, even when empty. Conflicts with `permissions` and separate `discord_channel_permission` overwrites. Later permission drift does not trigger a copy. A failed or skipped copy records `false` in state. Verify the channel, category and permissions, then review a fresh plan with refresh enabled. Never apply a replacement plan to resume syncing. Run `untaint` after verifying the channel ID. Do not add this attribute to `ignore_changes`, which hides the pending copy. Keep `true` to plan the copy or set `false` to skip it. For older failures still recorded as `true`, apply `false` and then `true` in separate reviewed steps only if the copy is still needed.
 - `topic` (String) Post guidelines (the channel topic, up to 4096 characters).
 
 ### Read-Only

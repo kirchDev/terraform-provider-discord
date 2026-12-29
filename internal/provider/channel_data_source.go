@@ -184,11 +184,16 @@ func NewChannelDataSource() datasource.DataSource {
 		attributes: attrs,
 		readWithDiagnostics: func(ctx context.Context, c *client.Client, v lookupFields, diags *diag.Diagnostics) error {
 			var a channelDetails
+			// A missing or null type must not become GUILD_TEXT (type 0).
+			a.Type = -1
 			if err := c.Get(ctx, channelPath(v.text("channel_id")), &a); err != nil {
 				return err
 			}
 			if a.ID != v.text("channel_id") {
 				return fmt.Errorf("received a different channel ID from Discord")
+			}
+			if a.Type < 0 {
+				return fmt.Errorf("missing or invalid channel type in Discord response")
 			}
 			fields, err := a.fields(channelViewWithParents, diags)
 			if err != nil {
