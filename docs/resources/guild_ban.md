@@ -3,12 +3,12 @@
 page_title: "discord_guild_ban Resource - discord"
 subcategory: ""
 description: |-
-  Bans a user from a Discord guild. Destroying the resource unbans the user.
+  Bans a user from a Discord guild. Requires BAN_MEMBERS. Destroying the resource unbans the user. Changes to create-only options replace the ban.
 ---
 
 # discord_guild_ban (Resource)
 
-Bans a user from a Discord guild. Destroying the resource unbans the user.
+Bans a user from a Discord guild. Requires `BAN_MEMBERS`. Destroying the resource unbans the user. Changes to create-only options replace the ban.
 
 ## Example Usage
 
@@ -32,4 +32,4 @@ resource "discord_guild_ban" "spammer" {
 ### Optional
 
 - `delete_message_seconds` (Number) Number of seconds of the user's recent messages to delete on ban (0–604800). Applied only at creation.
-- `reason` (String) Audit log reason for the ban. Applied only at creation and not refreshed from the API.
+- `reason` (String) Audit log reason for the ban (up to 512 characters). An empty string disables the header. Overrides the provider default at creation. Use the `discord_guild_ban` data source to read the recorded reason.

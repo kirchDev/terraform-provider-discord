@@ -1,17 +1,22 @@
 package provider
 
-// memberAttributes mirrors the fields of a Discord guild member object the
-// provider maps. The roles array lists role ids and excludes the implicit
-// @everyone role (which Discord never returns here).
+// Guild-specific attributes belong to the member. The nested user's profile
+// can have a different avatar and banner. Roles exclude the implicit @everyone.
 type memberAttributes struct {
-	Nick  *string  `json:"nick"`
-	Roles []string `json:"roles"`
-	User  struct {
-		ID            string  `json:"id"`
-		Username      string  `json:"username"`
-		GlobalName    *string `json:"global_name"`
-		Discriminator string  `json:"discriminator"`
-	} `json:"user"`
+	User                       userAttributes   `json:"user"`
+	Nick                       *string          `json:"nick"`
+	Avatar                     *string          `json:"avatar"`
+	Banner                     *string          `json:"banner"`
+	Roles                      []string         `json:"roles"`
+	JoinedAt                   *string          `json:"joined_at"`
+	PremiumSince               *string          `json:"premium_since"`
+	Deaf                       bool             `json:"deaf"`
+	Mute                       bool             `json:"mute"`
+	Flags                      int64            `json:"flags"`
+	Pending                    *bool            `json:"pending"`
+	CommunicationDisabledUntil *string          `json:"communication_disabled_until"`
+	Decoration                 avatarDecoration `json:"avatar_decoration_data"`
+	Collectibles               userCollectibles `json:"collectibles"`
 }
 
 // memberPath is the read/update endpoint for a single guild member.

@@ -3,12 +3,12 @@
 page_title: "discord_bans Data Source - discord"
 subcategory: ""
 description: |-
-  Fetches the bans of a Discord guild (server). Returns a single page of up to 1000 bans; it does not paginate further.
+  Lists all bans in a guild, following pagination. Requires BAN_MEMBERS or VIEW_AUDIT_LOG. The results are stored in state.
 ---
 
 # discord_bans (Data Source)
 
-Fetches the bans of a Discord guild (server). Returns a single page of up to 1000 bans; it does not paginate further.
+Lists all bans in a guild, following pagination. Requires `BAN_MEMBERS` or `VIEW_AUDIT_LOG`. The results are stored in state.
 
 ## Example Usage
 
@@ -27,12 +27,14 @@ data "discord_bans" "all" {
 
 ### Read-Only
 
-- `bans` (Attributes List) Bans of the guild. (see [below for nested schema](#nestedatt--bans))
+- `bans` (Attributes List) Bans in ascending user ID order. (see [below for nested schema](#nestedatt--bans))
 
 <a id="nestedatt--bans"></a>
 ### Nested Schema for `bans`
 
 Read-Only:
 
-- `reason` (String) Reason the user was banned.
-- `user_id` (String) Snowflake ID of the banned user.
+- `global_name` (String) Global display name.
+- `reason` (String) Recorded reason for the ban, if any.
+- `user_id` (String) Banned user ID.
+- `username` (String) Account username.

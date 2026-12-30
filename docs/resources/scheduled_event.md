@@ -3,25 +3,43 @@
 page_title: "discord_scheduled_event Resource - discord"
 subcategory: ""
 description: |-
-  Manages a scheduled event within a Discord guild.
+  Manages a scheduled event within a Discord guild. Creation requires CREATE_EVENTS. Voice events also need VIEW_CHANNEL and CONNECT. Stage events require MANAGE_CHANNELS, MUTE_MEMBERS and MOVE_MEMBERS. To edit or delete another user's event, the bot needs MANAGE_EVENTS. Import with server_id/event_id. If Discord stops returning a completed or canceled event, or a one-time event whose end (start if no end was set) has passed, the provider warns and keeps its last state to avoid automatic recreation. Remove it from configuration or explicitly replace it to schedule a new event.
 ---
 
 # discord_scheduled_event (Resource)
 
-Manages a scheduled event within a Discord guild.
+Manages a scheduled event within a Discord guild. Creation requires `CREATE_EVENTS`. Voice events also need `VIEW_CHANNEL` and `CONNECT`. Stage events require `MANAGE_CHANNELS`, `MUTE_MEMBERS` and `MOVE_MEMBERS`. To edit or delete another user's event, the bot needs `MANAGE_EVENTS`. Import with `server_id/event_id`. If Discord stops returning a completed or canceled event, or a one-time event whose end (start if no end was set) has passed, the provider warns and keeps its last state to avoid automatic recreation. Remove it from configuration or explicitly replace it to schedule a new event.
 
 ## Example Usage
 
 ```terraform
-# External event (entity_type 3) hosted at a location.
+# Choose a future Monday and grant the bot CREATE_EVENTS.
 resource "discord_scheduled_event" "meetup" {
   server_id            = "123456789012345678"
   name                 = "Community Meetup"
-  description          = "Monthly hangout for members."
+  description          = "Weekly hangout for members."
   entity_type          = 3
-  scheduled_start_time = "2026-07-01T18:00:00Z"
-  scheduled_end_time   = "2026-07-01T20:00:00Z"
+  scheduled_start_time = "2030-07-01T18:00:00Z"
+  scheduled_end_time   = "2030-07-01T20:00:00Z"
   location             = "https://meet.example.com/community"
+
+  # Import an existing series with server_id/event_id. Leave both recurrence
+  # arguments out to preserve its schedule, even when changing its title.
+  # To manage the schedule, supply the matching rule below.
+  # Keep the reference dates above when Discord advances to a later Monday.
+  # current_start_time and current_end_time expose the latest API times.
+  recurrence_rule_json = jsonencode({
+    start      = "2030-07-01T18:00:00Z"
+    frequency  = 2
+    interval   = 1
+    by_weekday = [0] # Monday
+  })
+
+  # To keep just one occurrence, set the desired dates above,
+  # remove recurrence_rule_json and set
+  # clear_recurrence_rule = true
+
+  # Omit status so Discord starts and ends the external event automatically.
 }
 ```
 
@@ -30,23 +48,29 @@ resource "discord_scheduled_event" "meetup" {
 
 ### Required
 
-- `entity_type` (Number) Type of the event: 1 (stage instance), 2 (voice), or 3 (external).
-- `name` (String) Name of the event.
-- `scheduled_start_time` (String) ISO 8601 timestamp at which the event starts.
+- `entity_type` (Number) Host type. Use `1` for a stage, `2` for a voice channel or `3` for an external location.
+- `name` (String) Name of the event (1–100 characters).
+- `scheduled_start_time` (String) RFC 3339 start time. Include a time zone. Legacy local timestamps are sent unchanged and may be rejected or interpreted differently by Discord. For a series, keep the configured occurrence as a reference. The provider compares dates in the fixed offset of the rule's `start`. A later matching occurrence under the same rule does not reset the schedule. A manual move to an identical occurrence is indistinguishable from normal progression.
 - `server_id` (String) Snowflake ID of the guild.
 
 ### Optional
 
-- `channel_id` (String) Snowflake ID of the channel the event is hosted in (required for stage and voice events).
-- `description` (String) Description of the event.
-- `image_data_uri` (String) Cover image as a base64 data URI (e.g. from `discord_local_file`). Write-only; Discord returns a hash in `image_hash`.
-- `location` (String) Location of an external event (maps to `entity_metadata.location`).
+- `channel_id` (String) Snowflake ID of the hosting channel. Required for voice and stage events. Omit for external events.
+- `clear_recurrence_rule` (Boolean) Explicitly remove the series rule, leaving a single event. Omit `recurrence_rule_json` when true. If the series has advanced, set the start and end to the desired single occurrence, such as the dates in `current_start_time` and `current_end_time`. This setting is local to the configuration.
+- `description` (String) Description of the event (1–1000 characters).
+- `image_data_uri` (String) Base64 cover image data URI, for example from `discord_local_image`. Discord only returns the image hash. Removing a configured image clears it.
+- `location` (String) Location (1–100 characters). External events require `entity_metadata.location`. For voice and stage events this legacy argument is ignored and retained in state.
 - `privacy_level` (Number) Privacy level of the event (2 = guild only).
-- `recurrence_rule_json` (String) Recurrence rule for a recurring event, as a raw JSON object (Discord's `recurrence_rule`). Write-only — sent on apply but not refreshed.
-- `scheduled_end_time` (String) ISO 8601 timestamp at which the event ends (required for external events).
+- `recurrence_rule_json` (String) Discord [recurrence rule](https://docs.discord.com/developers/resources/guild-scheduled-event#guild-scheduled-event-recurrence-rule-object) as a JSON object. Include `start` and `frequency` (`0` yearly, `1` monthly, `2` weekly, `3` daily). The default `interval` is 1. Weekly events also allow 2. Discord reserves `end`, `count` and `by_year_day`. Omit to keep the current recurrence, including after import. Set `clear_recurrence_rule = true` to remove it.
+- `scheduled_end_time` (String) RFC 3339 end time. Required for external events. For a series, specify the end of the same reference occurrence as `scheduled_start_time`.
+- `status` (Number) Omit to follow automatic status changes. Discord starts new events as scheduled (`1`). A scheduled event can become active (`2`) or canceled (`4`). Only active events can become completed (`3`). Completed and canceled events cannot change status. An explicit `2` or `4` on creation triggers an immediate update.
 
 ### Read-Only
 
+- `creator_id` (String) Snowflake ID of the user who created the event, if available.
+- `current_end_time` (String) Latest end timestamp reported by Discord, if set.
+- `current_start_time` (String) Latest start timestamp reported by Discord, including when a series advances.
+- `entity_id` (String) Snowflake ID of the associated hosting entity, if available.
 - `id` (String) Snowflake ID of the scheduled event.
 - `image_hash` (String) Current cover image hash.
-- `status` (Number) Status of the event: 1 (scheduled), 2 (active), 3 (completed), 4 (cancelled).
+- `user_count` (Number) Subscriber count returned by Discord, if available.

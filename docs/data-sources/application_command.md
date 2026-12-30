@@ -3,24 +3,26 @@
 page_title: "discord_application_command Data Source - discord"
 subcategory: ""
 description: |-
-  Fetches a single application (slash) command by id. With guild_id set the guild-scoped command is read; otherwise the global command is read.
+  Reads a global or guild-scoped application command https://docs.discord.com/developers/interactions/application-commands by ID.
 ---
 
 # discord_application_command (Data Source)
 
-Fetches a single application (slash) command by id. With `guild_id` set the guild-scoped command is read; otherwise the global command is read.
+Reads a global or guild-scoped [application command](https://docs.discord.com/developers/interactions/application-commands) by ID.
 
 ## Example Usage
 
 ```terraform
-data "discord_application_command" "ping" {
-  application_id = "123456789012345678"
+data "discord_application" "this" {}
+
+data "discord_application_command" "upload" {
+  application_id = data.discord_application.this.id
   guild_id       = "234567890123456789"
   command_id     = "345678901234567890"
 }
 
-output "ping_command_name" {
-  value = data.discord_application_command.ping.name
+output "command_options" {
+  value = jsondecode(data.discord_application_command.upload.options_json)
 }
 ```
 
@@ -29,15 +31,25 @@ output "ping_command_name" {
 
 ### Required
 
-- `application_id` (String) Snowflake ID of the application that owns the command.
+- `application_id` (String) Snowflake ID of the application.
 - `command_id` (String) Snowflake ID of the command.
 
 ### Optional
 
-- `guild_id` (String) Snowflake ID of the guild for a guild-scoped command. Leave null for a global command.
+- `guild_id` (String) Guild ID. Omit or set to an empty string for global commands.
 
 ### Read-Only
 
+- `contexts` (Set of Number) Interaction contexts (`0` guild, `1` bot DM, `2` private channel).
+- `default_member_permissions` (String) Default permission bitfield as a decimal string.
 - `description` (String) Command description.
+- `description_localizations` (Map of String) Command descriptions by locale.
+- `dm_permission` (Boolean) Legacy DM visibility when returned by Discord. Prefer `contexts`.
+- `handler` (Number) Primary entry point handler (`1` app, `2` Discord).
+- `integration_types` (Set of Number) Installation contexts (`0` guild, `1` user).
 - `name` (String) Command name.
-- `type` (Number) Command type.
+- `name_localizations` (Map of String) Command names by locale.
+- `nsfw` (Boolean) Whether this is an age-restricted command.
+- `options_json` (String) Command options returned by Discord as a JSON array, or `[]` when absent.
+- `type` (Number) Command type (`1` chat input, `2` user, `3` message, `4` primary entry point).
+- `version` (String) Snowflake version assigned to the command.

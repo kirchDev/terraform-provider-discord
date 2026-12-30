@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -62,8 +63,8 @@ func TestAuditLogReasonHeader(t *testing.T) {
 	if err := c.Write(context.Background(), http.MethodPatch, "/channels/1", map[string]any{"name": "x"}, nil); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	if rec.auditReason != "managed by tofu" {
-		t.Errorf("PATCH audit reason = %q, want %q", rec.auditReason, "managed by tofu")
+	if rec.auditReason != "managed%20by%20tofu" {
+		t.Errorf("PATCH audit reason = %q, want %q", rec.auditReason, "managed%20by%20tofu")
 	}
 
 	if err := c.Get(context.Background(), "/channels/1", nil); err != nil {
@@ -278,5 +279,179 @@ func TestRetriesOn429(t *testing.T) {
 	}
 	if got := calls.Load(); got != 2 {
 		t.Errorf("expected 2 calls (429 then 200), got %d", got)
+	}
+}
+
+func TestAuditLogReasonEncoding(t *testing.T) {
+	var rec recorded
+	c := newServer(t, &rec, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	c.auditLogReason = "München + / 50%"
+	if err := c.Delete(t.Context(), "/channels/1"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "M%C3%BCnchen%20%2B%20%2F%2050%25"; rec.auditReason != want {
+		t.Errorf("reason = %q, want %q", rec.auditReason, want)
+	}
+}
+
+func TestGetRaw(t *testing.T) {
+	var rec recorded
+	const csv = "user_id\r\n123456789012345678\r\n"
+	c := newServer(t, &rec, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/invites/test/target-users" {
+			w.WriteHeader(404)
+			_, _ = io.WriteString(w, `{"code":10006,"message":"Unknown Invite"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = io.WriteString(w, csv)
+	})
+	b, err := c.GetRaw(t.Context(), "/invites/test/target-users")
+	if err != nil || string(b) != csv || rec.auth != "Bot secret-token" || rec.accept != "*/*" || rec.auditReason != "" {
+		t.Fatalf("GET CSV = %q, %v, headers %+v", b, err, rec)
+	}
+	b, err = c.GetRaw(t.Context(), "/invites/missing/target-users")
+	if !NotFound(err) || b != nil {
+		t.Fatalf("missing CSV = %q, %v", b, err)
+	}
+}
+
+func TestAuditLogOverridesAreRequestScoped(t *testing.T) {
+	want := map[string]string{
+		"/provider": "Provider%20default",
+		"/override": "M%C3%BCnchen%20%2B%2050%25%20%2F%20%3F%23",
+		"/empty":    "",
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		expected, ok := want[r.URL.Path]
+		if got := r.Header.Get("X-Audit-Log-Reason"); !ok || got != expected {
+			t.Errorf("%s audit reason %q, want %q", r.URL.Path, got, expected)
+		}
+		if r.URL.Path == "/empty" && r.Header.Values("X-Audit-Log-Reason") != nil {
+			t.Error("an empty override must omit the header entirely")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "test", "Provider default")
+	var wg sync.WaitGroup
+	ctx := t.Context()
+	for range 8 {
+		for route, requestClient := range map[string]*Client{
+			"/provider": c, "/override": c.WithAuditLogReason("München + 50% / ?#"), "/empty": c.WithAuditLogReason(""),
+		} {
+			wg.Go(func() {
+				if err := requestClient.Write(ctx, "PUT", route, nil, nil); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+	wg.Wait()
+	if err := c.Delete(ctx, "/provider"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServerFailureDoesNotReplayMutations(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, route string
+		multipart           bool
+	}{
+		{"unique invite", "POST", "/channels/1/invites", false},
+		{"new role", "POST", "/guilds/1/roles", false},
+		{"new message", "POST", "/channels/1/messages", false},
+		{"sticker upload", "POST", "/guilds/1/stickers", true},
+		{"nested forum tags", "PATCH", "/channels/1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			c := newServer(t, &recorded{}, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != tc.method || r.URL.Path != tc.route {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				}
+				if calls.Add(1) == 1 {
+					w.WriteHeader(503)
+					_, _ = io.WriteString(w, `{"code":123,"message":"unavailable"}`)
+					return
+				}
+				// A second attempt would have created a duplicate.
+				w.WriteHeader(http.StatusCreated)
+			})
+			var err error
+			if tc.multipart {
+				err = c.WriteMultipart(t.Context(), tc.method, tc.route, nil, "file", "sticker.png", "image/png", []byte("PNG"), nil)
+			} else {
+				err = c.Write(t.Context(), tc.method, tc.route, map[string]any{"unique": true}, nil)
+			}
+			var apiErr *APIError
+			if calls.Load() != 1 || !errors.As(err, &apiErr) || apiErr.StatusCode != 503 || apiErr.Code != 123 || !strings.Contains(err.Error(), "Check the remote state") {
+				t.Fatalf("got %d attempts, error %v", calls.Load(), err)
+			}
+		})
+	}
+}
+
+func TestRateLimitedMutationReplaysExactBody(t *testing.T) {
+	for _, multipart := range []bool{false, true} {
+		name := "json"
+		if multipart {
+			name = "multipart"
+		}
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			var rec recorded
+			var firstBody, firstContentType string
+			c := newServer(t, &rec, func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					firstBody, firstContentType = string(rec.body), rec.ctype
+					w.WriteHeader(429)
+					_, _ = io.WriteString(w, `{"retry_after":0.001}`)
+					return
+				}
+				if len(rec.body) == 0 || firstBody != string(rec.body) || firstContentType != rec.ctype {
+					t.Error("request body or encoding changed on retry")
+				}
+				_, _ = io.WriteString(w, `{"id":"22"}`)
+			})
+			var created struct {
+				ID string `json:"id"`
+			}
+			var err error
+			if multipart {
+				err = c.WriteMultipart(t.Context(), "POST", "/guilds/1/stickers", map[string]string{"name": "test"}, "file", "test.png", "image/png", []byte("PNG"), &created)
+			} else {
+				err = c.Write(t.Context(), "POST", "/channels/1/invites", map[string]any{"unique": true}, &created)
+			}
+			if calls.Load() != 2 || err != nil || created.ID != "22" {
+				t.Fatalf("got %d attempts, %+v, error %v", calls.Load(), created, err)
+			}
+		})
+	}
+}
+
+func TestRetriesIdempotentServerFailure(t *testing.T) {
+	var calls atomic.Int32
+	c := newServer(t, &recorded{}, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(502)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":"11"}`)
+	})
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := c.Get(t.Context(), "/guilds/11", &out); err != nil || out.ID != "11" || calls.Load() != 2 {
+		t.Fatalf("got %+v after %d attempts, %v", out, calls.Load(), err)
+	}
+}
+
+func TestThreadErrorHints(t *testing.T) {
+	for code, hint := range map[int]string{50083: "Unarchive", 160004: "Import the thread", 160005: "MANAGE_THREADS"} {
+		err := (&APIError{StatusCode: 400, Code: code, Method: "POST", Path: "/channels/4/threads"}).Error()
+		if !strings.Contains(err, hint) {
+			t.Errorf("missing hint %q in %s", hint, err)
+		}
 	}
 }

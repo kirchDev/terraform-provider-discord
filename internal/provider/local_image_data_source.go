@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -38,7 +37,7 @@ func (d *localImageDataSource) Schema(_ context.Context, _ datasource.SchemaRequ
 		MarkdownDescription: "Reads a local image file and produces the base64 data URI the icon/avatar/emoji `*_data_uri` attributes expect.",
 		Attributes: map[string]schema.Attribute{
 			"path": schema.StringAttribute{
-				MarkdownDescription: "Path to a local image file (`.png`, `.jpg`/`.jpeg`, or `.gif`).",
+				MarkdownDescription: "Local image file (`.png`, `.jpg`/`.jpeg`, or `.gif`). Custom emoji uploads also support `.webp` and `.avif`. For compatibility `.apng` keeps the PNG data URI prefix. Discord does not list APNG as an emoji upload format. Use `discord_local_file` for an APNG sticker.",
 				Required:            true,
 			},
 			"data_uri": schema.StringAttribute{
@@ -63,14 +62,10 @@ func (d *localImageDataSource) Read(ctx context.Context, req datasource.ReadRequ
 		return
 	}
 
-	mime := "image/png"
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png":
+	mime := mimeForFile(path)
+	if mime == "image/apng" || !strings.HasPrefix(mime, "image/") {
+		// Preserve the historic PNG label for .apng and extensionless files.
 		mime = "image/png"
-	case ".jpg", ".jpeg":
-		mime = "image/jpeg"
-	case ".gif":
-		mime = "image/gif"
 	}
 
 	data.DataURI = types.StringValue("data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(bytes))

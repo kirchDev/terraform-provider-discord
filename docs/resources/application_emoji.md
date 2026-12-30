@@ -3,25 +3,26 @@
 page_title: "discord_application_emoji Resource - discord"
 subcategory: ""
 description: |-
-  Manages an emoji owned by a Discord application (bot).
+  Manages an application emoji https://docs.discord.com/developers/resources/emoji#create-application-emoji. Import with application_id/emoji_id. Omit image_data_uri to manage the name of an imported emoji without replacing it.
 ---
 
 # discord_application_emoji (Resource)
 
-Manages an emoji owned by a Discord application (bot).
+Manages an [application emoji](https://docs.discord.com/developers/resources/emoji#create-application-emoji). Import with `application_id/emoji_id`. Omit `image_data_uri` to manage the name of an imported emoji without replacing it.
 
 ## Example Usage
 
 ```terraform
-# image_data_uri is a write-only base64 data URI; load it from a local file.
-data "discord_local_file" "logo" {
-  path = "logo.png"
+data "discord_application" "this" {}
+
+data "discord_local_image" "logo" {
+  path = "${path.module}/logo.png"
 }
 
 resource "discord_application_emoji" "logo" {
-  application_id = "123456789012345678"
+  application_id = data.discord_application.this.id
   name           = "company_logo"
-  image_data_uri = data.discord_local_file.logo.data_uri
+  image_data_uri = data.discord_local_image.logo.data_uri
 }
 ```
 
@@ -31,12 +32,12 @@ resource "discord_application_emoji" "logo" {
 ### Required
 
 - `application_id` (String) Snowflake ID of the application the emoji belongs to.
-- `image_data_uri` (String) Base64 image data URI for the emoji. Write-only: applied at creation and not refreshed from the API.
-- `name` (String) Emoji name.
+- `name` (String) Emoji name (2–32 characters).
 
 ### Optional
 
-- `roles` (Set of String) Snowflake IDs of the roles allowed to use this emoji. Only settable on creation; changing it forces replacement.
+- `image_data_uri` (String) 128×128 JPEG, PNG, GIF, WebP or AVIF image data URI up to 256 KiB. Required when creating or replacing. Discord does not return the data. Omit after import to keep the emoji. Changing the image bytes replaces the emoji. A corrected media type alone updates state in place.
+- `roles` (Set of String, Deprecated) Ignored legacy configuration retained in state. These IDs do not restrict access to an application emoji.
 
 ### Read-Only
 
@@ -44,3 +45,5 @@ resource "discord_application_emoji" "logo" {
 - `available` (Boolean) Whether the emoji is available for use.
 - `id` (String) Snowflake ID of the emoji.
 - `managed` (Boolean) Whether the emoji is managed by an integration (read-only).
+- `require_colons` (Boolean) Whether the emoji must be surrounded by colons.
+- `user_id` (String) Snowflake ID of the user who created the emoji, when returned.

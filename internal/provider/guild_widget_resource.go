@@ -60,7 +60,8 @@ func (r *guildWidgetResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Default:             booldefault.StaticBool(false),
 			},
 			"channel_id": schema.StringAttribute{
-				MarkdownDescription: "Snowflake ID of the channel the widget generates invites for.",
+				MarkdownDescription: "Channel ID for widget invites. Omit to keep the current setting. An empty string disables invites.",
+				Computed:            true,
 				Optional:            true,
 			},
 		},
@@ -91,7 +92,7 @@ func (r *guildWidgetResource) apply(ctx context.Context, m *guildWidgetResourceM
 		body["enabled"] = v.ValueBool()
 	}
 	if v := m.ChannelID; !v.IsNull() && !v.IsUnknown() {
-		body["channel_id"] = v.ValueString()
+		body["channel_id"] = nullableText(v)
 	}
 	return r.client.Write(ctx, "PATCH", widgetPath(m.ServerID.ValueString()), body, nil)
 }
@@ -174,6 +175,6 @@ func (r *guildWidgetResource) readInto(ctx context.Context, m *guildWidgetResour
 		return err
 	}
 	m.Enabled = types.BoolValue(w.Enabled)
-	m.ChannelID = types.StringPointerValue(w.ChannelID)
+	m.ChannelID = keepClearedText(m.ChannelID, w.ChannelID)
 	return nil
 }

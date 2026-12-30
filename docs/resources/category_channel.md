@@ -30,11 +30,12 @@ resource "discord_category_channel" "general" {
 
 ### Optional
 
-- `permissions` (Attributes) The channel's permission overwrites, exhaustively: when set, any live overwrite not declared here is removed on apply and reported as drift on plan. Omit to leave overwrites unmanaged. Neutral overwrites (no allow or deny) can't be declared, so any that exist live are removed on apply. Don't combine with `discord_channel_permission` on the same channel. Unlike `discord_channel_permission`, `allow`/`deny` here are sets of permission keys; use `allow_bits`/`deny_bits` for decimal strings. (see [below for nested schema](#nestedatt--permissions))
+- `permissions` (Attributes) Omit `permissions` to leave overwrites unmanaged. Setting it takes over the entire list, including on an imported channel. The first plan does not show the existing overwrites it will remove, and changes since planning are only detected on later updates. Inspect the channel first, for example with the `discord_channel` data source, and declare every overwrite you want to keep. A planned replacement removes every undeclared overwrite, including neutral entries (no allow or deny), which cannot be declared. Set `permissions = {}` to clear all overwrites. Unrelated edits omit the list. If managed overwrites change after planning, review a fresh plan before applying. Do not combine with `discord_channel_permission` on the same channel. Use `allow` and `deny` for sets of permission keys or `allow_bits` and `deny_bits` for decimal strings. (see [below for nested schema](#nestedatt--permissions))
 - `position` (Number) Sorting position of the channel.
 
 ### Read-Only
 
+- `flags` (Number) Raw [channel flags](https://docs.discord.com/developers/resources/channel#channel-object-channel-flags). Only explicitly configured flags are changed.
 - `id` (String) Snowflake ID of the channel.
 
 <a id="nestedatt--permissions"></a>

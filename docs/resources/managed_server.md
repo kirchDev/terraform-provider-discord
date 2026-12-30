@@ -41,17 +41,22 @@ resource "discord_managed_server" "main" {
 - `afk_channel_id` (String) Snowflake ID of the AFK voice channel.
 - `afk_timeout` (Number) AFK timeout in seconds (60, 300, 900, 1800 or 3600).
 - `banner_data_uri` (String) Guild banner image as a base64 data URI (e.g. from `discord_local_file`). Write-only; see `icon_data_uri`.
+- `community` (Boolean) Enable Community features. Changing this requires `ADMINISTRATOR`. Configure the rules and public updates channels as appropriate. Omit to leave unmanaged.
 - `default_message_notifications` (Number) Default message notification level (`0` = all messages, `1` = only mentions).
 - `description` (String) Guild description (Community guilds).
+- `discoverable` (Boolean) List the guild publicly. Changing this requires `ADMINISTRATOR` and the discovery requirements must be met. Omit to leave unmanaged.
 - `discovery_splash_data_uri` (String) Discovery splash image as a base64 data URI (Discoverable guilds). Write-only; see `icon_data_uri`.
 - `explicit_content_filter` (Number) Explicit content filter level (`0` disabled, `1` members without roles, `2` all members).
+- `home_header_data_uri` (String) Guild home header image as a base64 data URI. Write-only input from Discord's v10 OpenAPI schema. An empty string clears the image.
 - `icon_data_uri` (String) Guild icon as a base64 data URI (e.g. from `discord_local_image`). Write-only input; Discord stores it and returns a hash in `icon_hash`. Not refreshed from the API, so it never drifts.
+- `invites_disabled` (Boolean) Pause access through invitations. Requires `MANAGE_GUILD`. Omit to leave unmanaged.
 - `name` (String) Guild name.
-- `owner_id` (String) Snowflake ID of the guild owner. Changing it transfers ownership (only possible if the bot is the current owner).
+- `owner_id` (String, Deprecated) Current owner ID. A configured value only checks that the owner matches. Bots cannot transfer ownership.
 - `preferred_locale` (String) Preferred locale of a Community guild (e.g. `en-US`).
 - `premium_progress_bar_enabled` (Boolean) Whether the boost progress bar is shown.
 - `public_updates_channel_id` (String) Snowflake ID of the public updates channel (Community guilds).
-- `region` (String) Voice region id (deprecated by Discord; channel-level now).
+- `raid_alerts_disabled` (Boolean) Disable join raid alerts in the safety alerts channel. Requires `MANAGE_GUILD`. Omit to leave unmanaged.
+- `region` (String, Deprecated) Legacy voice region ID. Use `rtc_region` on voice and stage channels.
 - `rules_channel_id` (String) Snowflake ID of the rules channel (Community guilds).
 - `safety_alerts_channel_id` (String) Snowflake ID of the safety alerts channel (Community guilds).
 - `splash_data_uri` (String) Invite splash image as a base64 data URI. Write-only input; see `icon_data_uri`.
@@ -61,10 +66,23 @@ resource "discord_managed_server" "main" {
 
 ### Read-Only
 
+- `application_id` (String) ID of the application that created the guild, if any.
 - `banner_hash` (String) Current guild banner hash.
 - `discovery_splash_hash` (String) Current discovery splash hash.
-- `features` (Set of String) Enabled guild feature flags (e.g. `COMMUNITY`, `NEWS`, `BANNER`). Read-only — Discord mixes mutable and immutable features, so toggling them (e.g. enabling Community) is not exposed here.
+- `features` (Set of String) All enabled features. Configure individual switches to manage only those flags and preserve every other feature.
+- `home_header_hash` (String) Guild home header image hash.
 - `icon_hash` (String) Current guild icon hash.
 - `id` (String) Guild ID (equal to `server_id`).
+- `max_members` (Number) Maximum number of guild members.
+- `max_presences` (Number) Maximum number of presences, when available.
+- `max_stage_video_channel_users` (Number) Maximum video participants in stage channels.
+- `max_video_channel_users` (Number) Maximum participants in video channels.
+- `mfa_level` (Number) MFA requirement for moderation actions.
+- `nsfw_level` (Number) Guild age-restriction level.
+- `premium_progress_bar_enabled_user_updated_at` (String) When a user last updated the boost progress bar setting.
+- `premium_subscription_count` (Number) Current number of boosts.
+- `premium_tier` (Number) Server Boost tier.
 - `splash_hash` (String) Current invite splash hash.
-- `vanity_url_code` (String) The guild's vanity invite code (Boost level 3). Read-only — Discord has no API to set it; surfaced here so it can be referenced.
+- `vanity_url_code` (String) Read-only vanity invite code when available. Use `discord_guild_vanity_url` for its usage count.
+- `widget_channel_id` (String) Channel selected for widget invites.
+- `widget_enabled` (Boolean) Whether the guild widget is enabled.

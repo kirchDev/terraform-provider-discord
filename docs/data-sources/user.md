@@ -3,12 +3,12 @@
 page_title: "discord_user Data Source - discord"
 subcategory: ""
 description: |-
-  Fetches a single Discord user by id.
+  Fetches a Discord user's public profile by ID.
 ---
 
 # discord_user (Data Source)
 
-Fetches a single Discord user by id.
+Fetches a Discord user's public profile by ID.
 
 ## Example Usage
 
@@ -27,12 +27,27 @@ output "alice_username" {
 
 ### Required
 
-- `user_id` (String) Snowflake ID of the user.
+- `user_id` (String) Snowflake ID of the user or `@me` for the current bot.
 
 ### Read-Only
 
+- `accent_color` (Number) Profile accent color as a decimal RGB integer.
+- `avatar_decoration_asset` (String) Avatar decoration asset hash.
+- `avatar_decoration_sku_id` (String) Avatar decoration SKU ID.
 - `avatar_hash` (String) Avatar hash.
-- `bot` (Boolean) Whether the user is a bot.
-- `discriminator` (String) Legacy four-digit discriminator.
-- `global_name` (String) Account display (global) name.
+- `banner_hash` (String) Profile banner hash.
+- `bot` (Boolean) Whether this account is a bot.
+- `discriminator` (String) Legacy four-digit discriminator or `0`.
+- `flags` (Number) Account flags, when returned.
+- `global_name` (String) Global display name.
+- `nameplate_asset` (String) Nameplate asset path.
+- `nameplate_label` (String) Nameplate label.
+- `nameplate_palette` (String) Nameplate palette.
+- `nameplate_sku_id` (String) Nameplate SKU ID.
+- `primary_guild_badge` (String) Primary guild badge hash.
+- `primary_guild_enabled` (Boolean) Whether the user displays the primary guild tag.
+- `primary_guild_id` (String) Primary guild ID.
+- `primary_guild_tag` (String) Primary guild tag.
+- `public_flags` (Number) Public user flags.
+- `system` (Boolean) Whether this is an official Discord system user.
 - `username` (String) Account username.

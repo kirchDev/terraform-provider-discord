@@ -3,15 +3,24 @@
 page_title: "discord_server_onboarding Resource - discord"
 subcategory: ""
 description: |-
-  Manages the onboarding configuration of a Community Discord guild (a singleton per guild). The prompts tree, enabled, mode and default_channel_ids are all refreshed from the API so drift is detected.
-  Adding key to an onboarding that predates it — a configuration written before the attribute existed, or one you have just imported — keeps the ids Discord already assigned: nothing in state names an entry yet, so that one apply matches your new keys on by position. Add the keys on their own, leaving every entry where and as it is, and apply; make the other changes afterwards, when matching is on the keys alone and reordering, renaming and inserting are all safe. Move the list in that first apply and the plan fails rather than attaching an id to the wrong entry.
+  Manages Community guild onboarding. Requires MANAGE_GUILD and MANAGE_ROLES. Discord checks the required number of default and writable channels when enabling onboarding. The prompts tree, enabled, mode and default_channel_ids are all refreshed from the API so drift is detected.
+  If the guild already has prompts and this resource is absent from state, you must import it by guild ID before configuring a non-empty prompts list. Changes to either collection since refresh require a new plan.
+  Adding keys after import or upgrading an unkeyed state — Apply only the keys first, keeping the existing order and titles. Initial matching can depend on position and title. Changing the list at the same time can cause an error or assign new IDs. For entries that share a title, use the imported IDs as keys until their titles are distinct.
+  Use stable, known keys to keep existing IDs visible in the plan. An unknown key, an unknown list or a title needed for initial matching can defer the affected IDs and identity checks until apply.
+  If an older refresh saved duplicate prompt or option keys in state, the provider stops to protect existing IDs. Back up state securely. Verify the workspace, resource address, guild ID and the prompt and option IDs in Discord. If needed, re-import only this resource by guild ID and review a fresh plan.
 ---
 
 # discord_server_onboarding (Resource)
 
-Manages the onboarding configuration of a Community Discord guild (a singleton per guild). The `prompts` tree, `enabled`, `mode` and `default_channel_ids` are all refreshed from the API so drift is detected.
+Manages Community guild onboarding. Requires `MANAGE_GUILD` and `MANAGE_ROLES`. Discord checks the required number of default and writable channels when enabling onboarding. The `prompts` tree, `enabled`, `mode` and `default_channel_ids` are all refreshed from the API so drift is detected.
 
-**Adding `key` to an onboarding that predates it** — a configuration written before the attribute existed, or one you have just imported — keeps the ids Discord already assigned: nothing in state names an entry yet, so that one apply matches your new keys on by position. Add the keys on their own, leaving every entry where and as it is, and apply; make the other changes afterwards, when matching is on the keys alone and reordering, renaming and inserting are all safe. Move the list in that first apply and the plan fails rather than attaching an id to the wrong entry.
+If the guild already has prompts and this resource is absent from state, you must import it by guild ID before configuring a non-empty `prompts` list. Changes to either collection since refresh require a new plan.
+
+**Adding keys after import or upgrading an unkeyed state** — Apply only the keys first, keeping the existing order and titles. Initial matching can depend on position and title. Changing the list at the same time can cause an error or assign new IDs. For entries that share a title, use the imported IDs as keys until their titles are distinct.
+
+Use stable, known keys to keep existing IDs visible in the plan. An unknown key, an unknown list or a title needed for initial matching can defer the affected IDs and identity checks until apply.
+
+If an older refresh saved duplicate prompt or option keys in state, the provider stops to protect existing IDs. Back up state securely. Verify the workspace, resource address, guild ID and the prompt and option IDs in Discord. If needed, re-import only this resource by guild ID and review a fresh plan.
 
 ## Example Usage
 
@@ -65,17 +74,17 @@ resource "discord_server_onboarding" "main" {
 
 ### Optional
 
-- `default_channel_ids` (Set of String) Channel ids members are opted into by default.
+- `default_channel_ids` (Set of String) Channel IDs members are opted into by default. Omit this attribute or set it to `null` to keep the current IDs. Set `[]` to clear them when onboarding constraints allow it.
 - `enabled` (Boolean) Whether onboarding is enabled.
 - `mode` (Number) Onboarding mode (`0` default, `1` advanced).
-- `prompts` (Attributes List) Ordered onboarding prompts shown to new members. Each prompt carries a caller-chosen `key` that identifies it across applies. (see [below for nested schema](#nestedatt--prompts))
+- `prompts` (Attributes List) Ordered onboarding prompts shown to new members. Each prompt carries a caller-chosen `key` that identifies it across applies. Omit this attribute or set it to `null` to keep the current prompts and options. Set `[]` to clear them. A wholly unknown prompt or option such as `prompts = [terraform_data.x.output]` can trigger `Missing Configuration for Required Attribute` during planning. Write each object in HCL and use expressions for its fields, e.g. `prompts = [{ key = "interests", type = 0, title = "Interests", options = terraform_data.x.output.options }]`. (see [below for nested schema](#nestedatt--prompts))
 
 <a id="nestedatt--prompts"></a>
 ### Nested Schema for `prompts`
 
 Required:
 
-- `key` (String) Stable, caller-chosen key identifying this prompt across applies. It is never sent to Discord — it is what lets the provider keep the id Discord assigned when the prompt is renamed, reordered, or has siblings inserted around it. Changing a key retires that prompt and creates a new one with a fresh id.
+- `key` (String) Stable, non-empty key identifying this prompt across applies. It is never sent to Discord — it is what lets the provider keep the id Discord assigned when the prompt is renamed, reordered, or has siblings inserted around it. Changing a custom key retires that prompt and creates a new one with a fresh id.
 - `options` (Attributes List) Selectable options for the prompt. Each option carries a caller-chosen `key` that identifies it across applies. (see [below for nested schema](#nestedatt--prompts--options))
 - `title` (String) Prompt title.
 - `type` (Number) Prompt type (`0` multiple choice, `1` dropdown).
@@ -95,13 +104,14 @@ Read-Only:
 
 Required:
 
-- `key` (String) Stable, caller-chosen key identifying this option across applies. It is never sent to Discord — it is what lets the provider keep the id Discord assigned when the option is renamed, reordered, or has siblings inserted around it. Changing a key retires that option and creates a new one with a fresh id.
+- `key` (String) Stable, non-empty key identifying this option across applies. It is never sent to Discord — it is what lets the provider keep the id Discord assigned when the option is renamed, reordered, or has siblings inserted around it. Changing a custom key retires that option and creates a new one with a fresh id.
 - `title` (String) Option title.
 
 Optional:
 
 - `channel_ids` (Set of String) Channel ids a member is opted into when selecting this option.
 - `description` (String) Option description.
+- `emoji_animated` (Boolean) Whether the custom emoji is animated.
 - `emoji_id` (String) Snowflake ID of a custom emoji shown next to the option.
 - `emoji_name` (String) Unicode emoji (or the name of a custom emoji) shown next to the option.
 - `role_ids` (Set of String) Role ids granted when selecting this option.

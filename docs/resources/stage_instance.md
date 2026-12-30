@@ -3,20 +3,26 @@
 page_title: "discord_stage_instance Resource - discord"
 subcategory: ""
 description: |-
-  Manages a live stage instance on a Discord stage channel.
+  Manages a live stage on a Discord stage channel. The bot needs MANAGE_CHANNELS, MUTE_MEMBERS and MOVE_MEMBERS in the channel. Discord closes stages without speakers after a few minutes. A subsequent apply can start the stage again and notify @everyone again when send_start_notification = true. Import by stage channel ID.
 ---
 
 # discord_stage_instance (Resource)
 
-Manages a live stage instance on a Discord stage channel.
+Manages a live stage on a Discord stage channel. The bot needs `MANAGE_CHANNELS`, `MUTE_MEMBERS` and `MOVE_MEMBERS` in the channel. Discord closes stages without speakers after a few minutes. A subsequent apply can start the stage again and notify `@everyone` again when `send_start_notification = true`. Import by stage channel ID.
 
 ## Example Usage
 
 ```terraform
+# Start a live stage for an existing scheduled event in the same channel.
 resource "discord_stage_instance" "town_hall" {
-  channel_id    = "123456789012345678"
-  topic         = "Weekly Town Hall"
-  privacy_level = 2
+  channel_id               = "123456789012345678"
+  topic                    = "Weekly Town Hall"
+  privacy_level            = 2
+  guild_scheduled_event_id = "234567890123456789"
+
+  # Discord closes stages without speakers. With MENTION_EVERYONE, setting
+  # this to true can notify @everyone again each time apply recreates it.
+  send_start_notification = false
 }
 ```
 
@@ -26,12 +32,16 @@ resource "discord_stage_instance" "town_hall" {
 ### Required
 
 - `channel_id` (String) Snowflake ID of the stage channel the stage instance lives on.
-- `topic` (String) Topic of the stage instance (the headline shown to listeners).
+- `topic` (String) Headline shown to listeners (1–120 characters).
 
 ### Optional
 
-- `privacy_level` (Number) Privacy level of the stage instance (`1` public, `2` guild-only). Defaults to `2`.
+- `guild_scheduled_event_id` (String) Snowflake ID of the scheduled event to associate at creation. Setting a different ID replaces the live stage. Omit to keep an existing association.
+- `privacy_level` (Number) Guild-only visibility (`2`) is the default. Discord deprecated public stages (`1`).
+- `send_start_notification` (Boolean) When true, request an `@everyone` notification on every creation, including recreation after Discord automatically closes an empty stage. Requires `MENTION_EVERYONE`. Changes take effect on the next creation and do not restart a live stage. Discord does not return this setting on import.
 
 ### Read-Only
 
+- `discoverable_disabled` (Boolean) Whether Stage Discovery is disabled. Discord has deprecated this field and may omit it.
 - `id` (String) Snowflake ID of the stage instance.
+- `server_id` (String) Snowflake ID of the guild.

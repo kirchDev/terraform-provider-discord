@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
@@ -39,17 +38,20 @@ type textChannelResource struct {
 }
 
 type textChannelResourceModel struct {
-	ServerID                   types.String `tfsdk:"server_id"`
-	ID                         types.String `tfsdk:"id"`
-	Name                       types.String `tfsdk:"name"`
-	Category                   types.String `tfsdk:"category"`
-	Topic                      types.String `tfsdk:"topic"`
-	NSFW                       types.Bool   `tfsdk:"nsfw"`
-	Position                   types.Int64  `tfsdk:"position"`
-	RateLimitPerUser           types.Int64  `tfsdk:"rate_limit_per_user"`
-	DefaultAutoArchiveDuration types.Int64  `tfsdk:"default_auto_archive_duration"`
-	SyncPermsWithCategory      types.Bool   `tfsdk:"sync_perms_with_category"`
-	Permissions                types.Object `tfsdk:"permissions"`
+	Flags                         types.Int64  `tfsdk:"flags"`
+	IsSpoilerChannel              types.Bool   `tfsdk:"is_spoiler_channel"`
+	DefaultThreadRateLimitPerUser types.Int64  `tfsdk:"default_thread_rate_limit_per_user"`
+	ServerID                      types.String `tfsdk:"server_id"`
+	ID                            types.String `tfsdk:"id"`
+	Name                          types.String `tfsdk:"name"`
+	Category                      types.String `tfsdk:"category"`
+	Topic                         types.String `tfsdk:"topic"`
+	NSFW                          types.Bool   `tfsdk:"nsfw"`
+	Position                      types.Int64  `tfsdk:"position"`
+	RateLimitPerUser              types.Int64  `tfsdk:"rate_limit_per_user"`
+	DefaultAutoArchiveDuration    types.Int64  `tfsdk:"default_auto_archive_duration"`
+	SyncPermsWithCategory         types.Bool   `tfsdk:"sync_perms_with_category"`
+	Permissions                   types.Object `tfsdk:"permissions"`
 }
 
 func (r *textChannelResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -60,6 +62,9 @@ func (r *textChannelResource) Schema(_ context.Context, _ resource.SchemaRequest
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages a text channel in a Discord guild.",
 		Attributes: map[string]schema.Attribute{
+			"flags":                              channelFlagsAttribute(),
+			"is_spoiler_channel":                 spoilerChannelAttribute(),
+			"default_thread_rate_limit_per_user": threadSlowmodeAttribute(),
 			"server_id": schema.StringAttribute{
 				MarkdownDescription: "Snowflake ID of the guild.",
 				Required:            true,
@@ -109,7 +114,7 @@ func (r *textChannelResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Validators:          []validator.Int64{int64OneOf(60, 1440, 4320, 10080)},
 			},
 			"sync_perms_with_category": schema.BoolAttribute{
-				MarkdownDescription: "When true, the channel's permission overwrites are synced to its parent category on create/update. Conflicts with explicit `discord_channel_permission` overwrites on the same channel.",
+				MarkdownDescription: categorySyncDescription,
 				Optional:            true,
 				Computed:            true,
 				Default:             booldefault.StaticBool(false),
@@ -120,7 +125,7 @@ func (r *textChannelResource) Schema(_ context.Context, _ resource.SchemaRequest
 }
 
 func (r *textChannelResource) ConfigValidators(context.Context) []resource.ConfigValidator {
-	return channelPermissionsConfigValidators()
+	return append(channelPermissionsConfigValidators(), guildChannelValidator{kind: channelTypeText})
 }
 
 func (r *textChannelResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -138,10 +143,10 @@ func (r *textChannelResource) Configure(_ context.Context, req resource.Configur
 func (r *textChannelResource) body(m *textChannelResourceModel) map[string]any {
 	body := map[string]any{"name": m.Name.ValueString(), "type": channelTypeText}
 	if v := m.Category; !v.IsNull() && !v.IsUnknown() {
-		body["parent_id"] = v.ValueString()
+		body["parent_id"] = nullableText(v)
 	}
 	if v := m.Topic; !v.IsNull() && !v.IsUnknown() {
-		body["topic"] = v.ValueString()
+		body["topic"] = nullableText(v)
 	}
 	if v := m.NSFW; !v.IsNull() && !v.IsUnknown() {
 		body["nsfw"] = v.ValueBool()
@@ -158,6 +163,9 @@ func (r *textChannelResource) body(m *textChannelResourceModel) map[string]any {
 	if v := m.DefaultAutoArchiveDuration; !v.IsNull() && !v.IsUnknown() && v.ValueInt64() != 0 {
 		body["default_auto_archive_duration"] = v.ValueInt64()
 	}
+	if known(m.DefaultThreadRateLimitPerUser) {
+		body["default_thread_rate_limit_per_user"] = m.DefaultThreadRateLimitPerUser.ValueInt64()
+	}
 	return body
 }
 
@@ -169,25 +177,35 @@ func (r *textChannelResource) Create(ctx context.Context, req resource.CreateReq
 	}
 
 	body := r.body(&plan)
-	if setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
+	setChannelCreateFlags(ctx, req, body, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() || setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
 		return
 	}
-	var created channelAttributes
-	if err := r.client.Write(ctx, "POST", guildChannelsPath(plan.ServerID.ValueString()), body, &created); err != nil {
+	created, typeReported, err := createGuildChannel(ctx, r.client, plan.ServerID.ValueString(), body)
+	if err != nil {
 		resp.Diagnostics.AddError("Unable to create Discord text channel", err.Error())
+		return
+	}
+	if !rememberChannel(ctx, resp, created, plan.ServerID, channelTypeText) {
 		return
 	}
 	plan.ID = types.StringValue(created.ID)
 
-	if plan.SyncPermsWithCategory.ValueBool() && !plan.Category.IsNull() {
-		if err := syncPermsWithCategory(ctx, r.client, created.ID, plan.Category.ValueString()); err != nil {
-			resp.Diagnostics.AddError("Unable to sync channel permissions with category", err.Error())
+	if category := plan.Category.ValueString(); plan.SyncPermsWithCategory.ValueBool() && category != "" {
+		if !typeReported {
+			if _, detail := confirmCreatedChannel(ctx, r.client, created.ID, plan.ServerID.ValueString(), channelTypeText); detail != "" {
+				resp.Diagnostics.AddError("Unable to verify Discord text channel before syncing permissions", detail+" The channel ID was saved. Permissions were not synced.")
+				return
+			}
+		}
+		if err := syncPermsWithCategory(ctx, r.client, created.ID, category, plan.ServerID.ValueString()); err != nil {
+			categorySyncFailed(ctx, &resp.State, &resp.Diagnostics, err)
 			return
 		}
 	}
 
 	if err := r.readInto(ctx, &plan); err != nil {
-		resp.Diagnostics.AddError("Unable to read channel after create", err.Error())
+		resp.Diagnostics.AddError("Unable to read channel after create", channelReadAfterCreateError(err))
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -218,16 +236,21 @@ func (r *textChannelResource) Update(ctx context.Context, req resource.UpdateReq
 	}
 
 	body := r.body(&plan)
-	if setPermissionOverwrites(body, plan.Permissions, &resp.Diagnostics) {
+	current := prepareChannelOverwrites(ctx, r.client, req, resp, body, plan.Permissions)
+	prepareChannelUpdate(ctx, r.client, req, plan.ID.ValueString(), body, current, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.client.Write(ctx, "PATCH", channelPath(plan.ID.ValueString()), body, nil); err != nil {
-		resp.Diagnostics.AddError("Unable to update Discord text channel", err.Error())
-		return
+	if len(body) != 0 {
+		if err := r.client.Write(ctx, "PATCH", channelPath(plan.ID.ValueString()), body, nil); err != nil {
+			resp.Diagnostics.AddError("Unable to update Discord text channel", err.Error())
+			channelEditFailed(ctx, err, plan.SyncPermsWithCategory, plan.Category, &resp.State, &resp.Diagnostics)
+			return
+		}
 	}
 	if plan.SyncPermsWithCategory.ValueBool() && !plan.Category.IsNull() {
-		if err := syncPermsWithCategory(ctx, r.client, plan.ID.ValueString(), plan.Category.ValueString()); err != nil {
-			resp.Diagnostics.AddError("Unable to sync channel permissions with category", err.Error())
+		if err := syncPermsWithCategory(ctx, r.client, plan.ID.ValueString(), plan.Category.ValueString(), plan.ServerID.ValueString()); err != nil {
+			categorySyncFailed(ctx, &resp.State, &resp.Diagnostics, err)
 			return
 		}
 	}
@@ -237,6 +260,7 @@ func (r *textChannelResource) Update(ctx context.Context, req resource.UpdateReq
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	keepPlannedPosition(ctx, req, resp)
 }
 
 func (r *textChannelResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -252,7 +276,7 @@ func (r *textChannelResource) Delete(ctx context.Context, req resource.DeleteReq
 
 // ImportState accepts the channel id; server_id is recovered from the channel.
 func (r *textChannelResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+	importGuildChannel(ctx, req, resp)
 }
 
 func (r *textChannelResource) readInto(ctx context.Context, m *textChannelResourceModel) error {
@@ -260,12 +284,16 @@ func (r *textChannelResource) readInto(ctx context.Context, m *textChannelResour
 	if err != nil {
 		return err
 	}
-	if a.GuildID != nil {
-		m.ServerID = types.StringValue(*a.GuildID)
+	if err := verifyGuildChannel(a, m.ID.ValueString(), m.ServerID.ValueString(), channelTypeText); err != nil {
+		return err
 	}
+	m.ServerID = types.StringValue(*a.GuildID)
+	m.Flags = types.Int64Value(a.Flags)
+	m.IsSpoilerChannel = types.BoolValue(a.Flags&channelFlagSpoiler != 0)
+	m.DefaultThreadRateLimitPerUser = types.Int64Value(a.DefaultThreadRateLimitPerUser)
 	m.Name = types.StringPointerValue(a.Name)
-	m.Category = types.StringPointerValue(a.ParentID)
-	m.Topic = types.StringPointerValue(a.Topic)
+	m.Category = keepClearedText(m.Category, a.ParentID)
+	m.Topic = keepClearedText(m.Topic, a.Topic)
 	m.NSFW = types.BoolValue(a.NSFW)
 	m.Position = types.Int64Value(a.Position)
 	m.RateLimitPerUser = types.Int64Value(a.RateLimitPerUser)
