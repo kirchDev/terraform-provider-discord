@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -428,7 +429,7 @@ func (r *roleOrderResource) ImportState(ctx context.Context, req resource.Import
 
 // readInto reorders the role list to reflect the live hierarchy (highest first).
 // On a normal refresh it reorders the managed roles (dropping any that are gone);
-// on import (no role_ids yet) it discovers every role except @everyone.
+// on import (no role_ids yet) it discovers every role that can be ordered.
 func (r *roleOrderResource) readInto(ctx context.Context, m *roleOrderResourceModel) error {
 	guildID := m.ServerID.ValueString()
 	roles, err := guildRoles(ctx, r.client, guildID)
@@ -447,12 +448,15 @@ func (r *roleOrderResource) readInto(ctx context.Context, m *roleOrderResourceMo
 
 	var ordered []string
 	if len(stateIDs) == 0 {
-		// Import discovery: every role except @everyone (whose id == guild id).
-		for id := range posByID {
-			if id != guildID {
-				ordered = append(ordered, id)
-			}
-		}
+		// Import discovery: every role an apply could order. That leaves out
+		// @everyone (whose id == guild id) and integration-managed roles, which
+		// apply refuses. hierarchyOrder ranks roles sharing a position the way
+		// Discord does, so the result does not depend on map iteration.
+		ordered = hierarchyOrder(posByID)
+		slices.Reverse(ordered)
+		ordered = slices.DeleteFunc(ordered, func(id string) bool {
+			return id == guildID || roles[id].Managed
+		})
 	} else {
 		// Refresh: keep the managed roles that still exist.
 		for _, id := range stateIDs {
