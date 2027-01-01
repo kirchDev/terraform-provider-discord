@@ -98,14 +98,13 @@ func permissionKeys() []string {
 	return keys
 }
 
-// permissionBit returns 1<<Shift as a big.Int for the named permission key, and
-// whether the key is known.
+// permissionBit returns 1<<Shift as a big.Int for a permission key, and whether
+// the key is known. Like channel overwrites it accepts unknown_<n> for a bit the
+// provider has no name for.
 func permissionBit(key string) (*big.Int, bool) {
-	key = canonicalPermissionKey(key)
-	for _, f := range permissionFlags {
-		if f.Key == key {
-			return new(big.Int).Lsh(big.NewInt(1), f.Shift), true
-		}
+	shift, err := keyShift(key)
+	if err != nil {
+		return nil, false
 	}
-	return nil, false
+	return new(big.Int).Lsh(big.NewInt(1), shift), true
 }
