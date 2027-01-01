@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -234,9 +235,9 @@ func putStr(body map[string]any, key string, v types.String) {
 // readInto refreshes content + embeds. Timestamps are reconciled with the prior
 // value (Discord reformats them) so an unchanged embed doesn't show drift.
 func (m *messageFields) readEmbeds(ctx context.Context, a messageWire) error {
-	if a.Content == "" && known(m.Content) && m.Content.ValueString() == "" {
-		m.Content = types.StringValue("")
-	} else {
+	// Discord strips surrounding whitespace, such as the final newline of a
+	// heredoc. Keep the configured spelling while it still describes the message.
+	if !known(m.Content) || strings.TrimSpace(m.Content.ValueString()) != a.Content {
 		m.Content = nullIfEmpty(&a.Content)
 	}
 	// The SUPPRESS_EMBEDS flag keeps Discord from serializing embeds. Rebuild
