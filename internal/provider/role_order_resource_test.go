@@ -3,10 +3,14 @@ package provider
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/kirchDev/terraform-provider-discord/internal/client"
 )
 
 const (
@@ -445,5 +449,39 @@ resource "discord_role_order" "test" {
 
 	if got := m.rolePositions()[roleOrderDenseMembers]; got != 1 {
 		t.Errorf("Members moved to position %d, want it left on 1", got)
+	}
+}
+
+// TestAccRoleOrderResource_importListsOnlyOrderableRoles imports a guild where
+// bot roles share position 1 with ordinary ones, which is where Discord puts every
+// new role. Integration-managed roles must stay out of role_ids, because an apply
+// refuses them, and roles tied on a position must come out in Discord's own order
+// (oldest on top) on every run rather than in Go's map order.
+func TestAccRoleOrderResource_importListsOnlyOrderableRoles(t *testing.T) {
+	m := newMockDiscord(t)
+	m.seedRole(roleOrderSwapGuildID, "@everyone", 0, false)
+	m.seedBotRole(roleOrderSwapBot, "kirchbot", 3)
+	m.seedRole(roleOrderSwapHelpers, "Helpers", 2, false)
+	m.seedRole(roleOrderSwapMEE6, "MEE6", 1, true)
+	want := []string{roleOrderSwapHelpers}
+	for i := range 8 {
+		id := fmt.Sprintf("%d", 900000000000000600+i)
+		m.seedRole(id, "Tied "+id, 1, false)
+		want = append(want, id)
+	}
+
+	r := &roleOrderResource{client: client.New(m.url, "test", "")}
+	for range 5 {
+		state := roleOrderResourceModel{ServerID: types.StringValue(roleOrderSwapGuildID)}
+		if err := r.readInto(t.Context(), &state); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		if d := state.RoleIDs.ElementsAs(t.Context(), &got, false); d.HasError() {
+			t.Fatal(d)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("imported %v, want %v", got, want)
+		}
 	}
 }
