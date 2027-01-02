@@ -3,6 +3,9 @@ package provider
 import (
 	"math/big"
 	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 // TestPermissionBitsAreCorrect spot-checks the named-permission → bit mapping
@@ -77,6 +80,35 @@ func TestDiscordPermissionAliases(t *testing.T) {
 		}
 		if got := bitsToKeys(want); len(got) != 1 || got[0] != permissionAliases[alias] {
 			t.Errorf("changed stored spelling for %s: %v", alias, got)
+		}
+	}
+}
+
+// TestPermissionDataSourceAcceptsUnknownBits covers a bit Discord sets without
+// documenting a name for it. Channel overwrites already spell it unknown_<n>; the
+// helper behind role permissions has to accept the same spelling.
+func TestPermissionDataSourceAcceptsUnknownBits(t *testing.T) {
+	for _, tc := range []struct {
+		keys []string
+		want string
+		ok   bool
+	}{
+		{[]string{"view_channel", "unknown_47"}, "140737488356352", true},
+		{[]string{" View_Channel ", "send_messages_in_threads"}, "274877907968", true},
+		{[]string{"unknown_10"}, "1024", true},
+		{[]string{"unknown_63"}, "9223372036854775808", true},
+		{[]string{"unknown_64"}, "", false},
+		{[]string{"unknown_047"}, "", false},
+		{[]string{"nope"}, "", false},
+	} {
+		set, d := types.SetValueFrom(t.Context(), types.StringType, tc.keys)
+		if d.HasError() {
+			t.Fatal(d)
+		}
+		var resp datasource.ReadResponse
+		got := bitsForSet(t.Context(), "allow", set, &resp)
+		if resp.Diagnostics.HasError() == tc.ok || tc.ok && got != tc.want {
+			t.Errorf("%v: got %s %v, want %s", tc.keys, got, resp.Diagnostics, tc.want)
 		}
 	}
 }
