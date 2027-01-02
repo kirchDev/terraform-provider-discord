@@ -86,7 +86,7 @@ resource "discord_message" "availability" {
 
 - `allowed_mentions` (Attributes) Mentions allowed when this provider sends or edits content. By default no users, roles or everyone mentions are parsed and replies do not ping their author. The policy is stored locally because Discord does not return it. (see [below for nested schema](#nestedatt--allowed_mentions))
 - `components_json` (String) JSON array of [message components](https://docs.discord.com/developers/components/reference). Use `jsonencode`. Set `[]` to remove legacy components. Discord-assigned component IDs need not be supplied.
-- `content` (String) Message body, up to 2000 characters. Set an empty string to clear it. Omit to keep existing text.
+- `content` (String) Message body, up to 2000 characters. Discord strips surrounding whitespace, which is not reported as drift. Set an empty string to clear it. Omit to keep existing text.
 - `embeds` (Attributes List) Up to 10 rich embeds, with 6000 characters in total. Set an empty list to clear them. (see [below for nested schema](#nestedatt--embeds))
 - `files` (Attributes List) Complete list of up to ten [attachments](https://docs.discord.com/developers/reference#uploading-files). Omit to keep existing files. An empty list removes all of them. Use `id` to keep a pre-existing attachment, or `filename` and `data_uri` for a new file. Total request size is limited to 25 MiB. File contents remain in state. (see [below for nested schema](#nestedatt--files))
 - `forward_channel_id` (String) Channel of the forwarded message. Changing this setting replaces the message.

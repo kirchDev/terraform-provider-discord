@@ -68,7 +68,7 @@ func messageCreationBool(description string) schema.BoolAttribute {
 
 func messageContentSchema() map[string]schema.Attribute {
 	return map[string]schema.Attribute{
-		"content":         schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "Message body, up to 2000 characters. Set an empty string to clear it. Omit to keep existing text."},
+		"content":         schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "Message body, up to 2000 characters. Discord strips surrounding whitespace, which is not reported as drift. Set an empty string to clear it. Omit to keep existing text."},
 		"embeds":          messageEmbedSchema(),
 		"components_json": schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: "JSON array of [message components](https://docs.discord.com/developers/components/reference). Use `jsonencode`. Set `[]` to remove legacy components. Discord-assigned component IDs need not be supplied."},
 		"allowed_mentions": schema.SingleNestedAttribute{Optional: true, MarkdownDescription: "Mentions allowed when this provider sends or edits content. By default no users, roles or everyone mentions are parsed and replies do not ping their author. The policy is stored locally because Discord does not return it.",

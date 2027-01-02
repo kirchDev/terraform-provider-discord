@@ -51,7 +51,7 @@ resource "discord_forum_post" "schedule" {
 - `archived` (Boolean) Archive the post. Set explicitly to false to reopen it. Omit to respect automatic archiving.
 - `auto_archive_duration` (Number) Minutes before archiving an inactive post (60, 1440, 4320 or 10080).
 - `components_json` (String) JSON array of [message components](https://docs.discord.com/developers/components/reference). Use `jsonencode`. Set `[]` to remove legacy components. Discord-assigned component IDs need not be supplied.
-- `content` (String) Message body, up to 2000 characters. Set an empty string to clear it. Omit to keep existing text.
+- `content` (String) Message body, up to 2000 characters. Discord strips surrounding whitespace, which is not reported as drift. Set an empty string to clear it. Omit to keep existing text.
 - `embeds` (Attributes List) Up to 10 rich embeds, with 6000 characters in total. Set an empty list to clear them. (see [below for nested schema](#nestedatt--embeds))
 - `files` (Attributes List) Complete list of up to ten [attachments](https://docs.discord.com/developers/reference#uploading-files). Omit to keep existing files. An empty list removes all of them. Use `id` to keep a pre-existing attachment, or `filename` and `data_uri` for a new file. Total request size is limited to 25 MiB. File contents remain in state. (see [below for nested schema](#nestedatt--files))
 - `is_components_v2` (Boolean) Enable Components V2, including text displays, containers and collapsibles. This is irreversible. Switching clears existing content, embeds, stickers and any poll. Files must be referenced from components.

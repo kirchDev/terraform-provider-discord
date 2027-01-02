@@ -355,3 +355,52 @@ func TestAccForumPostMissingStarter(t *testing.T) {
 		t.Fatalf("creates %d deletes %d plan reads %d destroy reads %d", creates.Load(), deletes.Load(), planReads.Load(), destroyReads.Load())
 	}
 }
+
+// Discord strips surrounding whitespace from message content, so a heredoc body
+// comes back without its final newline. The configured spelling has to survive
+// create, refresh and edits, while a real change in Discord still shows as drift.
+func TestAccForumPostContentKeepsSurroundingWhitespace(t *testing.T) {
+	var message map[string]any
+	edits := 0
+	const thread = `{"id":"7","parent_id":"3","type":11,"name":"Rules","thread_metadata":{"auto_archive_duration":1440}}`
+	mockProviderAPI(t, func(w http.ResponseWriter, q *http.Request) {
+		switch q.Method + " " + q.URL.Path {
+		case "GET /users/@me":
+			fmt.Fprint(w, `{"id":"2"}`)
+		case "GET /channels/3":
+			fmt.Fprint(w, `{"id":"3","type":15}`)
+		case "POST /channels/3/threads":
+			msg := decodeObject(q)["message"].(map[string]any)
+			message = map[string]any{"id": "7", "channel_id": "7", "author": map[string]string{"id": "2"}, "content": strings.TrimSpace(msg["content"].(string))}
+			w.WriteHeader(201)
+			fmt.Fprint(w, thread)
+		case "GET /channels/7":
+			fmt.Fprint(w, thread)
+		case "GET /channels/7/messages/7":
+			writeJSON(w, 200, message)
+		case "PATCH /channels/7/messages/7":
+			edits++
+			message["content"] = strings.TrimSpace(decodeObject(q)["content"].(string))
+			writeJSON(w, 200, message)
+		case "DELETE /channels/7":
+			w.WriteHeader(204)
+		default:
+			t.Errorf("unexpected %s %s", q.Method, q.URL)
+			w.WriteHeader(400)
+		}
+	})
+	const rn = "discord_forum_post.rules"
+	post := func(body string) string {
+		return "resource \"discord_forum_post\" \"rules\" {\n channel_id = \"3\"\n name = \"Rules\"\n content = <<-EOT\n" + body + "\nEOT\n}"
+	}
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(), Steps: []resource.TestStep{
+		{Config: post("Be kind."), Check: resource.TestCheckResourceAttr(rn, "content", "Be kind.\n")},
+		{Config: post("Be kind."), PlanOnly: true},
+		{Config: post("Be very kind."), Check: resource.TestCheckResourceAttr(rn, "content", "Be very kind.\n")},
+		{Config: post("Be very kind."), PlanOnly: true},
+		{PreConfig: func() { message["content"] = "Changed in Discord" }, Config: post("Be very kind."), PlanOnly: true, ExpectNonEmptyPlan: true},
+	}})
+	if edits != 1 {
+		t.Errorf("expected one edit, got %d", edits)
+	}
+}
